@@ -49,13 +49,6 @@ function isMissing(error: unknown): boolean {
   return code === 'ENOENT' || code === 'ENOTDIR';
 }
 
-function missingAs<T>(value: T) {
-  return (error: unknown): T => {
-    if (isMissing(error)) return value;
-    throw error;
-  };
-}
-
 /** `FileStore` auf dem Dateisystem unterhalb von `DATA_DIR`. */
 export class NodeFileStore implements FileStore {
   readonly #baseDir: string;
@@ -71,7 +64,11 @@ export class NodeFileStore implements FileStore {
 
   read(path: FilePath): ResultAsync<Buffer | null, FileStoreError> {
     const file = this.#resolve(path);
-    return ResultAsync.fromPromise(readFile(file).catch(missingAs(null)), (error) => fileStoreError('read', error));
+    const readOrNull = readFile(file).catch((error: unknown) => {
+      if (isMissing(error)) return null;
+      throw error;
+    });
+    return ResultAsync.fromPromise(readOrNull, (error) => fileStoreError('read', error));
   }
 
   /**
@@ -96,10 +93,14 @@ export class NodeFileStore implements FileStore {
 
   exists(path: FilePath): ResultAsync<boolean, FileStoreError> {
     const file = this.#resolve(path);
-    return ResultAsync.fromPromise(
-      stat(file).then(() => true, missingAs(false)),
-      (error) => fileStoreError('read', error),
+    const found = stat(file).then(
+      () => true,
+      (error: unknown) => {
+        if (isMissing(error)) return false;
+        throw error;
+      },
     );
+    return ResultAsync.fromPromise(found, (error) => fileStoreError('read', error));
   }
 
   remove(path: FilePath): ResultAsync<void, FileStoreError> {
