@@ -86,13 +86,19 @@ Ergänzend zu `CLAUDE.md` und `.claude/rules/`:
 - In-Memory-Variante für Tests
 - **Review-Fokus:** Pfade, keine personenbezogenen Daten in Logs
 
-### Schritt 7 – Read-Models
+### Schritt 7a – Read-Models im Speicher
 
-- Subscription auf `$all` mit Präfix-Filter `team-`, Aufbau beim Start, Bereitschaft
-- Projektionen Team-Übersicht, Spielerverzeichnis, Kader, Termine, Termin-Detail (5.5.3 bis 5.5.7), bereinigt um verfallene Werte über die Domänenlogik
-- Revision je Team und globale Position; `waitForRevision` mit 2 Sekunden Höchstdauer (7.1)
-- `GET /api/v1/health` mit `200` bzw. `503`; fachliche Routen antworten bis zur Bereitschaft mit `503`
+- Projektionen Team-Übersicht, Spielerverzeichnis, Kader, Termine, Termin-Detail (5.5.3 bis 5.5.7) als eigene Klassen, gespeist aus Events
+- Bereinigt um verfallene Werte: wann die Leistung zählt und welche Werte verfallen, kommt aus der Domäne
+- Revision je Team
 - **Review-Fokus:** dieselben Regeln wie im Aggregate, keine doppelte Fachlogik
+
+### Schritt 7b – Subscription und Bereitschaft
+
+- Subscription auf `$all` mit Präfix-Filter `team-`, Aufbau beim Start, Bereitschaft; ungültige Events protokollieren und überspringen
+- Globale Position; `waitForRevision` mit 2 Sekunden Höchstdauer (7.1)
+- `GET /api/v1/health` mit `200` bzw. `503`; fachliche Routen antworten bis zur Bereitschaft mit `503`
+- **Review-Fokus:** Verhalten bei Verbindungsabbruch, keine personenbezogenen Daten in Logs
 
 ### Schritt 8 – Service-Grundlage, Anmeldung und Einstellungen
 

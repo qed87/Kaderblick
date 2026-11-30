@@ -19,6 +19,38 @@ function validGrade(grade: number): Result<number, DomainError> {
   return valid ? ok(grade) : err({ type: 'InvalidValue', field: 'grade' });
 }
 
+/** Leistungswerte jeder Bewertung (Regel 8). Eine Eigenschaft ohne Eintrag ist unbewertet. */
+export type Performance = {
+  grade: number | null;
+  fairness: number | null;
+  attributes: Partial<Record<Attribute, number>>;
+};
+
+/** Zusätzliche Leistungswerte einer Spielbewertung. */
+export type MatchStatistics = { goals: number; assists: number; saves: number; cards: readonly Card[] };
+
+/**
+ * Leistungswerte, bevor etwas erfasst ist und nachdem sie verfallen sind (Regel 7). Aggregate und
+ * Read-Models setzen beide diese Werte ein.
+ */
+export const NO_PERFORMANCE: Performance = Object.freeze({ grade: null, fairness: null, attributes: Object.freeze({}) });
+export const NO_MATCH_STATISTICS: MatchStatistics = Object.freeze({
+  goals: 0,
+  assists: 0,
+  saves: 0,
+  cards: Object.freeze([]),
+});
+
+/** Regel 6: Die Leistung an einem Spieltag zählt bei Startelf oder Eingewechselt. */
+export function participationCounts(participation: Participation | null): boolean {
+  return participation === 'starting' || participation === 'substitute';
+}
+
+/** Regel 6: Die Leistung in einem Training zählt bei Anwesend oder Verspätet. */
+export function attendanceCounts(attendance: Attendance | null): boolean {
+  return attendance === 'present' || attendance === 'late';
+}
+
 /**
  * Die Bewertung eines Spielers bei einem Termin (Spezifikation 3, „Bewertung als Basisklasse“).
  * Enthält Leistungsnote, Fairness, Eigenschaften und den Verweis auf den Kommentar. Ob die
@@ -33,9 +65,7 @@ export abstract class Rating {
   protected readonly appointmentId: AppointmentId;
   protected readonly playerId: PlayerId;
   protected readonly raise: RaiseRatingEvent;
-  #grade: number | null = null;
-  #fairness: number | null = null;
-  #attributes = new Map<Attribute, number>();
+  #performance: Performance = NO_PERFORMANCE;
   #hasComment = false;
 
   constructor(appointmentId: AppointmentId, playerId: PlayerId, raise: RaiseRatingEvent) {
@@ -54,13 +84,13 @@ export abstract class Rating {
     return this.requireParticipation()
       .andThen(() => validGrade(grade))
       .map((valid) => {
-        if (valid !== this.#grade) this.raise({ type: 'PerformanceGraded', data: { ...this.ids(), grade: valid } });
+        if (valid !== this.#performance.grade) this.raise({ type: 'PerformanceGraded', data: { ...this.ids(), grade: valid } });
       });
   }
 
   withdrawPerformanceGrade(): Result<void, DomainError> {
     return this.requireParticipation().map(() => {
-      if (this.#grade !== null) this.raise({ type: 'PerformanceGradeWithdrawn', data: this.ids() });
+      if (this.#performance.grade !== null) this.raise({ type: 'PerformanceGradeWithdrawn', data: this.ids() });
     });
   }
 
@@ -68,13 +98,13 @@ export abstract class Rating {
     return this.requireParticipation()
       .andThen(() => wholeNumber('fairness', grade, 1, 6))
       .map((valid) => {
-        if (valid !== this.#fairness) this.raise({ type: 'FairnessGraded', data: { ...this.ids(), grade: valid } });
+        if (valid !== this.#performance.fairness) this.raise({ type: 'FairnessGraded', data: { ...this.ids(), grade: valid } });
       });
   }
 
   withdrawFairnessGrade(): Result<void, DomainError> {
     return this.requireParticipation().map(() => {
-      if (this.#fairness !== null) this.raise({ type: 'FairnessGradeWithdrawn', data: this.ids() });
+      if (this.#performance.fairness !== null) this.raise({ type: 'FairnessGradeWithdrawn', data: this.ids() });
     });
   }
 
@@ -82,7 +112,7 @@ export abstract class Rating {
     return this.requireParticipation()
       .andThen(() => wholeNumber('stars', stars, 0, 5))
       .map((valid) => {
-        if (valid !== this.#attributes.get(attribute)) {
+        if (valid !== this.#performance.attributes[attribute]) {
           this.raise({ type: 'AttributeRated', data: { ...this.ids(), attribute, stars: valid } });
         }
       });
@@ -114,28 +144,29 @@ export abstract class Rating {
 
   /** Regel 7: Die Leistungswerte verfallen. Unterklassen ergänzen ihre eigenen Werte. */
   protected expirePerformanceValues(): void {
-    this.#grade = null;
-    this.#fairness = null;
-    this.#attributes.clear();
+    this.#performance = NO_PERFORMANCE;
   }
 
   /** Übernimmt ein Event in den Zustand. Unterklassen behandeln ihre eigenen Events zuerst. */
   apply(event: RatingChange): void {
     switch (event.type) {
       case 'PerformanceGraded':
-        this.#grade = event.data.grade;
+        this.#performance = { ...this.#performance, grade: event.data.grade };
         break;
       case 'PerformanceGradeWithdrawn':
-        this.#grade = null;
+        this.#performance = { ...this.#performance, grade: null };
         break;
       case 'FairnessGraded':
-        this.#fairness = event.data.grade;
+        this.#performance = { ...this.#performance, fairness: event.data.grade };
         break;
       case 'FairnessGradeWithdrawn':
-        this.#fairness = null;
+        this.#performance = { ...this.#performance, fairness: null };
         break;
       case 'AttributeRated':
-        this.#attributes.set(event.data.attribute, event.data.stars);
+        this.#performance = {
+          ...this.#performance,
+          attributes: { ...this.#performance.attributes, [event.data.attribute]: event.data.stars },
+        };
         break;
       case 'RatingCommentWritten':
         this.#hasComment = true;
@@ -164,11 +195,10 @@ const COUNTER_EVENTS = { goals: 'GoalsRecorded', assists: 'AssistsRecorded', sav
 
 export class MatchRating extends Rating {
   #participation: Participation | null = null;
-  #counters: Record<Counter, number> = { goals: 0, assists: 0, saves: 0 };
-  #cards = new Set<Card>();
+  #statistics: MatchStatistics = NO_MATCH_STATISTICS;
 
   counts(): boolean {
-    return this.#participation === 'starting' || this.#participation === 'substitute';
+    return participationCounts(this.#participation);
   }
 
   protected isRecorded(): boolean {
@@ -194,7 +224,7 @@ export class MatchRating extends Rating {
     return this.requireParticipation()
       .andThen(() => wholeNumber(counter, count, 0))
       .map((valid) => {
-        if (valid !== this.#counters[counter]) {
+        if (valid !== this.#statistics[counter]) {
           this.raise({ type: COUNTER_EVENTS[counter], data: { ...this.ids(), count: valid } });
         }
       });
@@ -204,7 +234,7 @@ export class MatchRating extends Rating {
   showCard(card: Card): Result<void, DomainError> {
     return this.requireParticipation()
       .andThen(() =>
-        this.#cards.has(card) ? err({ type: 'CardAlreadyShown', ...this.ids(), card } as const) : ok(undefined),
+        this.#statistics.cards.includes(card) ? err({ type: 'CardAlreadyShown', ...this.ids(), card } as const) : ok(undefined),
       )
       .map(() => {
         this.raise({ type: 'CardShown', data: { ...this.ids(), card } });
@@ -214,7 +244,7 @@ export class MatchRating extends Rating {
   withdrawCard(card: Card): Result<void, DomainError> {
     return this.requireParticipation()
       .andThen(() =>
-        this.#cards.has(card) ? ok(undefined) : err({ type: 'CardNotShown', ...this.ids(), card } as const),
+        this.#statistics.cards.includes(card) ? ok(undefined) : err({ type: 'CardNotShown', ...this.ids(), card } as const),
       )
       .map(() => {
         this.raise({ type: 'CardWithdrawn', data: { ...this.ids(), card } });
@@ -223,8 +253,7 @@ export class MatchRating extends Rating {
 
   protected override expirePerformanceValues(): void {
     super.expirePerformanceValues();
-    this.#counters = { goals: 0, assists: 0, saves: 0 };
-    this.#cards.clear();
+    this.#statistics = NO_MATCH_STATISTICS;
   }
 
   override apply(event: RatingChange): void {
@@ -238,19 +267,22 @@ export class MatchRating extends Rating {
         super.apply(event);
         break;
       case 'GoalsRecorded':
-        this.#counters.goals = event.data.count;
+        this.#statistics = { ...this.#statistics, goals: event.data.count };
         break;
       case 'AssistsRecorded':
-        this.#counters.assists = event.data.count;
+        this.#statistics = { ...this.#statistics, assists: event.data.count };
         break;
       case 'SavesRecorded':
-        this.#counters.saves = event.data.count;
+        this.#statistics = { ...this.#statistics, saves: event.data.count };
         break;
       case 'CardShown':
-        this.#cards.add(event.data.card);
+        this.#statistics = { ...this.#statistics, cards: [...this.#statistics.cards, event.data.card] };
         break;
       case 'CardWithdrawn':
-        this.#cards.delete(event.data.card);
+        this.#statistics = {
+          ...this.#statistics,
+          cards: this.#statistics.cards.filter((card) => card !== event.data.card),
+        };
         break;
       default:
         super.apply(event);
@@ -262,7 +294,7 @@ export class TrainingRating extends Rating {
   #attendance: Attendance | null = null;
 
   counts(): boolean {
-    return this.#attendance === 'present' || this.#attendance === 'late';
+    return attendanceCounts(this.#attendance);
   }
 
   protected isRecorded(): boolean {
