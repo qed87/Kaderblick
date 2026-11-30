@@ -11,7 +11,7 @@ type AppointmentChange = AppointmentEvent | MatchEvent | TrainingEvent | RatingC
 /** Erzeugt ein Event im Team (`Team.#raise`): anwenden und als Pending Event vormerken. */
 export type RaiseEvent = (event: AppointmentChange) => void;
 
-const MAX_TRAINING_MINUTES = 600;
+export const MAX_TRAINING_MINUTES = 600;
 
 export type ScheduleMatch = {
   matchId: AppointmentId;

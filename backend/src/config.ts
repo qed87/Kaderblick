@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { err, ok, Result, ResultAsync } from 'neverthrow';
 import { z } from 'zod';
+import { trainerIdSchema } from './schemas/ids.ts';
 
 const MIN_ACCESS_KEY_LENGTH = 32;
 
@@ -36,7 +37,7 @@ const envSchema = z
 const trainersFileSchema = z
   .object({
     Trainer: z.record(
-      z.email(),
+      trainerIdSchema,
       z.object({
         Zugangsschlüssel: z
           .string()
