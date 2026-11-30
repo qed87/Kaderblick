@@ -77,13 +77,18 @@ export class NodeFileStore implements FileStore {
    */
   write(path: FilePath, data: Uint8Array | string): ResultAsync<void, FileStoreError> {
     const file = this.#resolve(path);
+    // Im selben Verzeichnis, weil das Umbenennen nur innerhalb eines Dateisystems atomar ist.
+    // Die UUID trennt gleichzeitige Schreibvorgänge auf dieselbe Datei.
     const temporary = `${file}.${randomUUID()}.tmp`;
     const writeAtomically = async () => {
       await mkdir(dirname(file), { recursive: true });
       try {
+        // Bricht das Schreiben ab, bleibt die bisherige Datei unberührt. `wx` überschreibt nie.
         await writeFile(temporary, data, { flag: 'wx' });
+        // Ersetzt die Datei in einem Schritt: Lesende sehen den alten oder den neuen Inhalt.
         await rename(temporary, file);
       } catch (error) {
+        // Keine halb geschriebene temporäre Datei zurücklassen; der Fehler bleibt bestehen.
         await rm(temporary, { force: true });
         throw error;
       }
