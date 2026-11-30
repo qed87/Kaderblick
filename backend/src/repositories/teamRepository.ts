@@ -34,8 +34,11 @@ export type TeamRepository = {
   save(teamId: TeamId, team: Team, expectedRevision: Revision | null): ResultAsync<Revision, TeamRepositoryError>;
 };
 
+/** Präfix aller Team-Streams; daraus leitet KurrentDB die Kategorie `team` ab (5.1.2). */
+export const TEAM_STREAM_PREFIX = 'team-';
+
 export function teamStreamName(teamId: TeamId): string {
-  return `team-${teamId}`;
+  return `${TEAM_STREAM_PREFIX}${teamId}`;
 }
 
 /** Ein Event, wie es im Event Store steht: Typ und Daten noch ungeprüft. */

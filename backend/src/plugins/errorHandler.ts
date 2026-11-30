@@ -1,16 +1,18 @@
 import type { FastifyError, FastifyInstance, FastifyReply } from 'fastify';
 import fp from 'fastify-plugin';
 import { hasZodFastifySchemaValidationErrors } from 'fastify-type-provider-zod';
+import { z } from 'zod';
 
-/** Problem Details nach RFC 9457 (Spezifikation 6.1.5). */
-export type ProblemDetails = {
-  type: string;
-  title: string;
-  status: number;
-  detail: string;
-  errors?: { field: string; message: string }[];
-  currentValue?: unknown;
-};
+/** Problem Details nach RFC 9457 (Spezifikation 6.1.5); auch als Antwort-Schema der Routen. */
+export const problemDetailsSchema = z.object({
+  type: z.string(),
+  title: z.string(),
+  status: z.number().int(),
+  detail: z.string(),
+  errors: z.array(z.object({ field: z.string(), message: z.string() })).optional(),
+  currentValue: z.unknown().optional(),
+});
+export type ProblemDetails = z.infer<typeof problemDetailsSchema>;
 
 const VALIDATION_ERROR = { type: 'ValidationError', title: 'Die Eingabe ist ungültig.' };
 const NOT_FOUND = { type: 'NotFound', title: 'Die Ressource existiert nicht.' };
