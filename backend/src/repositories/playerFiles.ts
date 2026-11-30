@@ -17,7 +17,7 @@ export type DisplayedProfile = {
 const DELETED_PLAYER: DisplayedProfile = { firstName: '', lastName: 'Gelöschter Spieler', birthDate: null, strongFoot: null };
 
 /** Setzt für ein fehlendes Profil die Standardwerte ein; die Spielersuche braucht dagegen `null`. */
-export function displayedProfile(profile: PlayerProfile | null): DisplayedProfile {
+export function profileOrDeletedPlayer(profile: PlayerProfile | null): DisplayedProfile {
   return profile ?? DELETED_PLAYER;
 }
 

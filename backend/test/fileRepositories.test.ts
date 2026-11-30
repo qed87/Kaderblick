@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 import { AppointmentFiles } from '../src/repositories/appointmentFiles.ts';
 import { type ImagePair, parseJpeg } from '../src/repositories/jpeg.ts';
-import { displayedProfile, PlayerFiles } from '../src/repositories/playerFiles.ts';
+import { profileOrDeletedPlayer, PlayerFiles } from '../src/repositories/playerFiles.ts';
 import { TeamFiles } from '../src/repositories/teamFiles.ts';
 import { DEFAULT_SETTINGS, TrainerSettingsFiles } from '../src/repositories/trainerSettings.ts';
 import type { PlayerProfile } from '../src/schemas/playerProfile.ts';
@@ -41,13 +41,13 @@ describe('PlayerFiles', () => {
   it('liefert null für ein fehlendes Profil und zeigt es als gelöschten Spieler', async () => {
     const missing = (await new PlayerFiles(store).readProfile(PLAYER))._unsafeUnwrap();
     assert.equal(missing, null);
-    assert.deepEqual(displayedProfile(missing), {
+    assert.deepEqual(profileOrDeletedPlayer(missing), {
       firstName: '',
       lastName: 'Gelöschter Spieler',
       birthDate: null,
       strongFoot: null,
     });
-    assert.deepEqual(displayedProfile(profile), profile);
+    assert.deepEqual(profileOrDeletedPlayer(profile), profile);
   });
 
   for (const [label, content] of [
