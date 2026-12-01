@@ -39,7 +39,7 @@ const trainersFileSchema = z
     Trainer: z.record(
       trainerIdSchema,
       z.object({
-        Zugangsschlüssel: z
+        AccessKey: z
           .string()
           .min(MIN_ACCESS_KEY_LENGTH, `Zugangsschlüssel muss mindestens ${MIN_ACCESS_KEY_LENGTH} Zeichen lang sein`),
         Name: z.string().trim().min(1),
@@ -50,7 +50,7 @@ const trainersFileSchema = z
     Object.entries(file.Trainer).map(([trainerId, trainer]) => ({
       trainerId,
       name: trainer.Name,
-      accessKey: trainer.Zugangsschlüssel,
+      accessKey: trainer.AccessKey,
     })),
   )
   .superRefine((trainers, ctx) => {

@@ -1378,7 +1378,7 @@ Aufbau der Trainer-Konfiguration (siehe [Begriffe](#2-begriffe)). Die Schlüssel
 {
     "Trainer": {
         "max.muster@web.de": {
-            "Zugangsschlüssel": "643fea7f776e4cd182d895c7717b9eb19aa96d18eebd2af0e1cef06828569c0f",
+            "AccessKey": "643fea7f776e4cd182d895c7717b9eb19aa96d18eebd2af0e1cef06828569c0f",
             "Name": "Max Muster"
         }
     }
