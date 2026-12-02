@@ -1,14 +1,6 @@
 import type { Card } from '../schemas/fieldValues.ts';
 import type { AppointmentId, PlayerId } from '../schemas/ids.ts';
-
-/** Wert eines Feldes, wie ihn die API bei einer Einzelfeld-Änderung nennt (6.1.3). */
-export type FieldValue =
-  | string
-  | number
-  | boolean
-  | null
-  | readonly string[]
-  | { readonly goalsFor: number; readonly goalsAgainst: number };
+import type { FieldValue } from './values.ts';
 
 /**
  * Fachliche Fehler der Geschäftsmethoden (Spezifikation 5.3.9). Sie enthalten nur IDs und

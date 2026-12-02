@@ -12,10 +12,10 @@ import {
 } from '../schemas/fieldValues.ts';
 import type { AppointmentId, PlayerId, TeamId } from '../schemas/ids.ts';
 import { Match, type MatchResult, type ScheduleMatch, type ScheduleTraining, Training } from './appointment.ts';
-import type { DomainError, FieldValue } from './errors.ts';
+import type { DomainError } from './errors.ts';
 import type { TeamEvent } from './events.ts';
 import type { Rating } from './rating.ts';
-import { type FieldEdit, unlessEditConflict } from './values.ts';
+import { type FieldEdit, type FieldValue, unlessEditConflict } from './values.ts';
 
 type SquadPlayer = {
   shirtNumber: number | null;

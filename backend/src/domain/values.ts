@@ -1,6 +1,15 @@
 import { isDeepStrictEqual } from 'node:util';
 import { err, ok, type Result } from 'neverthrow';
-import type { DomainError, FieldValue } from './errors.ts';
+import type { DomainError } from './errors.ts';
+
+/** Wert eines Feldes, wie ihn die API bei einer Einzelfeld-Änderung nennt (6.1.3). */
+export type FieldValue =
+  | string
+  | number
+  | boolean
+  | null
+  | readonly string[]
+  | { readonly goalsFor: number; readonly goalsAgainst: number };
 
 /** Regel 8: ganze Zahl im erlaubten Bereich, sonst `InvalidValue` für das Feld. */
 export function wholeNumber(field: string, value: number, min: number, max = Infinity): Result<number, DomainError> {
