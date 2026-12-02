@@ -1,7 +1,7 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { INTERNAL_ERROR, type ProblemDetails, sendProblem } from '../plugins/errorHandler.ts';
 import type { Revision } from '../repositories/teamRepository.ts';
-import type { TeamWriteError, TeamWritten } from '../services/teamWrites.ts';
+import type { TeamWriteError, TeamWritten } from '../services/teamService.ts';
 
 /** Die Revision eines Teams als `ETag`, in Anführungszeichen (6.1.4). */
 export function revisionTag(revision: Revision): string {

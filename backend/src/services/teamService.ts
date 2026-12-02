@@ -24,7 +24,7 @@ export type TeamChange = (team: Team) => Result<void, DomainError>;
  *
  * Regeln prüft allein das Team; der Ablauf reicht seine Fehler unverändert weiter.
  */
-export class TeamWrites {
+export class TeamService {
   readonly #repository: TeamRepository;
   readonly #waitForRevision: WaitForRevision;
 

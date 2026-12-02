@@ -4,7 +4,7 @@ import type { ResultAsync } from 'neverthrow';
 import { Team } from '../src/domain/team.ts';
 import type { Revision, TeamRepositoryError } from '../src/repositories/teamRepository.ts';
 import type { TeamId } from '../src/schemas/ids.ts';
-import { TeamWrites, type WaitForRevision } from '../src/services/teamWrites.ts';
+import { TeamService, type WaitForRevision } from '../src/services/teamService.ts';
 import { InMemoryTeamRepository } from './helpers/inMemoryTeamRepository.ts';
 
 const TEAM_ID = 7;
@@ -56,12 +56,12 @@ beforeEach(() => {
   reached = true;
 });
 
-describe('TeamWrites.change', () => {
+describe('TeamService.change', () => {
   it('lädt, ändert, speichert und wartet auf die neue Revision', async () => {
     const repository = new InMemoryTeamRepository();
     await seed(repository);
 
-    const written = await new TeamWrites(repository, waitForRevision).change(TEAM_ID, (team) => team.rename('U19 II'));
+    const written = await new TeamService(repository, waitForRevision).change(TEAM_ID, (team) => team.rename('U19 II'));
 
     assert.deepEqual(written._unsafeUnwrap(), { revision: 1n, projectionPending: false });
     assert.deepEqual(waited, [{ teamId: TEAM_ID, revision: 1n }]);
@@ -73,7 +73,7 @@ describe('TeamWrites.change', () => {
     await seed(repository);
     reached = false;
 
-    const written = await new TeamWrites(repository, waitForRevision).change(TEAM_ID, (team) => team.rename('U19 II'));
+    const written = await new TeamService(repository, waitForRevision).change(TEAM_ID, (team) => team.rename('U19 II'));
 
     assert.deepEqual(written._unsafeUnwrap(), { revision: 1n, projectionPending: true });
   });
@@ -82,7 +82,7 @@ describe('TeamWrites.change', () => {
     const repository = new InMemoryTeamRepository();
     await seed(repository);
 
-    const written = await new TeamWrites(repository, waitForRevision).change(TEAM_ID, (team) => team.rename('U19'));
+    const written = await new TeamService(repository, waitForRevision).change(TEAM_ID, (team) => team.rename('U19'));
 
     assert.deepEqual(written._unsafeUnwrap(), { revision: 0n, projectionPending: false });
   });
@@ -92,7 +92,7 @@ describe('TeamWrites.change', () => {
     await seed(repository);
     let calls = 0;
 
-    const written = await new TeamWrites(repository, waitForRevision).change(TEAM_ID, (team) => {
+    const written = await new TeamService(repository, waitForRevision).change(TEAM_ID, (team) => {
       calls += 1;
       return team.rename('U19 II');
     });
@@ -106,7 +106,7 @@ describe('TeamWrites.change', () => {
     const repository = new InterruptedRepository(2);
     await seed(repository);
 
-    const written = await new TeamWrites(repository, waitForRevision).change(TEAM_ID, (team) => team.rename('U19 II'));
+    const written = await new TeamService(repository, waitForRevision).change(TEAM_ID, (team) => team.rename('U19 II'));
 
     assert.deepEqual(written._unsafeUnwrapErr(), { type: 'ConcurrencyConflict', teamId: TEAM_ID });
     assert.equal(repository.saves, 3, 'Anlegen, erster Versuch, eine Wiederholung');
@@ -117,7 +117,7 @@ describe('TeamWrites.change', () => {
     const repository = new InterruptedRepository(0);
     await seed(repository);
 
-    const written = await new TeamWrites(repository, waitForRevision).change(TEAM_ID, (team) =>
+    const written = await new TeamService(repository, waitForRevision).change(TEAM_ID, (team) =>
       team.rename('U19 II', 'U17'),
     );
 
@@ -127,7 +127,7 @@ describe('TeamWrites.change', () => {
   });
 
   it('meldet ein unbekanntes Team', async () => {
-    const written = await new TeamWrites(new InMemoryTeamRepository(), waitForRevision).change(TEAM_ID, (team) =>
+    const written = await new TeamService(new InMemoryTeamRepository(), waitForRevision).change(TEAM_ID, (team) =>
       team.rename('U19 II'),
     );
 
