@@ -1,0 +1,94 @@
+%%{init: {"theme":"base","themeVariables":{"primaryColor":"#f3f5fa","primaryBorderColor":"#0b1f4b","primaryTextColor":"#0b1f4b","lineColor":"#4a5878","fontFamily":"Red Hat Text, sans-serif"}}}%%
+classDiagram
+  direction TB
+  class Team {
+    <<aggregate>>
+    -state: TeamState
+    -pendingEvents: TeamEvent[]
+    +create(CreateTeam)$ Result~Team~
+    +fromEvents(TeamEvent[])$ Team
+    +pendingEvents TeamEvent[]
+    +rename() changeSeason() changeTier() delete()
+    +addPlayer() assignShirtNumber() changePosition()
+    +deactivatePlayer() removePlayer()
+    +scheduleMatch() scheduleTraining() deleteAppointment()
+    +recordResult() changeTrainingFocus() ...
+    +gradePerformance() rateAttribute() showCard() ...
+    +markAllStarting() markAllPresent()
+    -raise(TeamEvent)
+    -apply(TeamEvent)
+  }
+  class SquadPlayer {
+    <<value>>
+    playerId
+    shirtNumber
+    position
+    active
+  }
+  class Appointment~R~ {
+    <<abstract>>
+    -date: string
+    -hasNotes: boolean
+    -ratings: Map~PlayerId, R~
+    +rating(playerId) R
+    +dropRating(playerId)
+    +reschedule(date) Result
+    +writeNotes() removeNotes()
+    +apply(AppointmentChange)
+  }
+  class Match {
+    -matchday, opponent, venue
+    -competition, result
+    +schedule(ScheduleMatch)$ Result~MatchScheduled~
+    +changeMatchday() changeOpponent() ...
+    +recordResult() clearResult()
+    +markAllStarting(activePlayerIds)
+  }
+  class Training {
+    -duration, topic, focus
+    +schedule(ScheduleTraining)$ Result~TrainingScheduled~
+    +changeDuration() changeTopic() changeFocus()
+    +markAllPresent(activePlayerIds)
+  }
+  class Rating {
+    <<abstract>>
+    -performance: Performance
+    -hasComment: boolean
+    +gradePerformance() gradeFairness()
+    +rateAttribute(attribute, stars)
+    +writeComment() reset()
+    +counts()* boolean
+    +apply(RatingChange)
+  }
+  class MatchRating {
+    -participation
+    -statistics: MatchStatistics
+    +recordParticipation() markStarting()
+    +recordCount(counter, count)
+    +showCard() withdrawCard()
+  }
+  class TrainingRating {
+    -attendance
+    +recordAttendance() markPresent()
+  }
+  class TeamEvent {
+    <<Zod-Schema>>
+    TeamCreated, PlayerAddedToSquad,
+    MatchScheduled, PerformanceGraded, ...
+  }
+  class DomainError {
+    <<union>>
+    TeamDeleted, PlayerNotInSquad,
+    AppointmentNotFound, InvalidValue, ...
+  }
+  Team "1" *-- "0..*" SquadPlayer : squad
+  Team "1" *-- "0..*" Appointment : appointments
+  Appointment <|-- Match
+  Appointment <|-- Training
+  Appointment "1" *-- "0..*" Rating : ratings
+  Rating <|-- MatchRating
+  Rating <|-- TrainingRating
+  Match ..> MatchRating : R
+  Training ..> TrainingRating : R
+  Team ..> TeamEvent : raise / apply
+  Team ..> DomainError : Err
