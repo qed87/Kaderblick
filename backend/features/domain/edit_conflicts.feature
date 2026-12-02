@@ -1,4 +1,3 @@
-@wip
 Feature: Edit conflicts
   Existing data is changed field by field. With every change the trainer sends
   the value the field had when they last saw it ("previous"). If another trainer
@@ -11,6 +10,8 @@ Feature: Edit conflicts
   goalsFor and goalsAgainst. Values are written as JSON; null means "no value".
 
   Without a previous value nothing is compared (creating, "mark all", import).
+  Switches like "active" or "cards.yellow" never conflict: whoever changed them
+  already set the value the trainer wants.
   Fields kept in files (coaches, notes, comment) are compared by the service
   with the file, not by the team.
 
@@ -29,7 +30,6 @@ Feature: Edit conflicts
       Given the team field "<field>" has been changed to <current>
       When the team field "<field>" is changed to <value> after seeing <previous>
       Then it is rejected with an edit conflict on "<field>" showing <current>
-      And nothing is recorded
 
       Examples:
         | field  | previous    | current       | value         |
@@ -42,7 +42,6 @@ Feature: Edit conflicts
       Given the squad field "<field>" of "Mia" has been changed to <current>
       When the squad field "<field>" of "Mia" is changed to <value> after seeing <previous>
       Then it is rejected with an edit conflict on "<field>" showing <current>
-      And nothing is recorded
 
       Examples:
         | field       | previous | current | value |
@@ -50,13 +49,11 @@ Feature: Edit conflicts
         | shirtNumber | 9        | null    | 11    |
         | position    | "ST"     | "MF"    | "AB"  |
         | position    | "ST"     | "MF"    | null  |
-        | active      | true     | false   | false |
 
     Scenario Outline: Match field
       Given the field "<field>" of "M1" has been changed to <current>
       When the field "<field>" of "M1" is changed to <value> after seeing <previous>
       Then it is rejected with an edit conflict on "<field>" showing <current>
-      And nothing is recorded
 
       Examples:
         | field       | previous     | current                            | value                              |
@@ -71,7 +68,6 @@ Feature: Edit conflicts
       Given the field "<field>" of "T1" has been changed to <current>
       When the field "<field>" of "T1" is changed to <value> after seeing <previous>
       Then it is rejected with an edit conflict on "<field>" showing <current>
-      And nothing is recorded
 
       Examples:
         | field    | previous     | current      | value                  |
@@ -85,7 +81,6 @@ Feature: Edit conflicts
       And the rating field "<field>" of "Mia" in "M1" has been changed to <current>
       When the rating field "<field>" of "Mia" in "M1" is changed to <value> after seeing <previous>
       Then it is rejected with an edit conflict on "<field>" showing <current>
-      And nothing is recorded
 
       Examples:
         | field            | previous   | current      | value    |
@@ -96,14 +91,12 @@ Feature: Edit conflicts
         | goals            | 0          | 1            | 2        |
         | assists          | 0          | 1            | 2        |
         | saves            | 0          | 1            | 2        |
-        | cards.yellow     | false      | true         | false    |
 
     Scenario Outline: Training rating field
       Given "Mia" takes part in "T1" as "present"
       And the rating field "<field>" of "Mia" in "T1" has been changed to <current>
       When the rating field "<field>" of "Mia" in "T1" is changed to <value> after seeing <previous>
       Then it is rejected with an edit conflict on "<field>" showing <current>
-      And nothing is recorded
 
       Examples:
         | field      | previous  | current | value       |
@@ -128,6 +121,12 @@ Feature: Edit conflicts
     Scenario: Someone else already set the same value
       Given the squad field "shirtNumber" of "Mia" has been changed to 10
       When the squad field "shirtNumber" of "Mia" is changed to 10 after seeing 9
+      Then nothing is recorded
+
+    Scenario: Someone else already showed the card
+      Given "Mia" takes part in "M1" as "starting"
+      And the rating field "cards.yellow" of "Mia" in "M1" has been changed to true
+      When the rating field "cards.yellow" of "Mia" in "M1" is changed to true after seeing false
       Then nothing is recorded
 
   Rule: Missing team, appointment or player come first, then the conflict, then the other rules

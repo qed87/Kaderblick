@@ -11,9 +11,11 @@ import {
   type Venue,
 } from '../schemas/fieldValues.ts';
 import type { AppointmentId, PlayerId, TeamId } from '../schemas/ids.ts';
-import { Match, type ScheduleMatch, type ScheduleTraining, Training } from './appointment.ts';
-import type { DomainError } from './errors.ts';
+import { Match, type MatchResult, type ScheduleMatch, type ScheduleTraining, Training } from './appointment.ts';
+import type { DomainError, FieldValue } from './errors.ts';
 import type { TeamEvent } from './events.ts';
+import type { Rating } from './rating.ts';
+import { type FieldEdit, unlessEditConflict } from './values.ts';
 
 type SquadPlayer = {
   shirtNumber: number | null;
@@ -51,6 +53,11 @@ function validSeason(season: string): Result<string, DomainError> {
  * Das Team-Aggregate (Spezifikation 5.1): Teamdaten, Kader, Termine und Bewertungen. Der Zustand entsteht nur aus
  * Events; Geschäftsmethoden prüfen die Regeln aus 5.2 und erzeugen bei Erfolg Events über
  * `#raise`. Im Fehlerfall entsteht kein Event und der Zustand bleibt unverändert.
+ *
+ * Methoden, die ein bestehendes Feld ändern, nehmen als letzten Parameter `previous`: den Wert,
+ * den der Trainer zuletzt gesehen hat. Weicht der aktuelle Wert davon ab, lehnen sie mit
+ * `EditConflict` ab (siehe `unlessEditConflict`). `null` heißt „war leer“; ohne Angabe wird nicht
+ * verglichen, etwa beim Anlegen, bei „Alle …“ und beim Import.
  */
 export class Team {
   #state: TeamState = {
@@ -97,27 +104,38 @@ export class Team {
 
   // 5.3.1 Team
 
-  rename(name: string): Result<void, DomainError> {
-    return this.#ensureNotDeleted()
-      .andThen(() => validName(name))
-      .map((trimmed) => {
-        if (trimmed !== this.#state.name) this.#raise({ type: 'TeamRenamed', data: { name: trimmed } });
-      });
+  rename(name: string, previous?: string): Result<void, DomainError> {
+    // Verglichen wird der Name, wie er gespeichert würde: ohne Leerzeichen am Rand.
+    const edit = { field: 'name', current: this.#state.name, value: name.trim(), previous };
+    return this.#ensureNotDeleted().andThen(() =>
+      unlessEditConflict(edit, () =>
+        validName(name).map((trimmed) => {
+          if (trimmed !== this.#state.name) this.#raise({ type: 'TeamRenamed', data: { name: trimmed } });
+        }),
+      ),
+    );
   }
 
-  changeSeason(season: string): Result<void, DomainError> {
-    return this.#ensureNotDeleted()
-      .andThen(() => validSeason(season))
-      .map((valid) => {
-        if (valid !== this.#state.season) this.#raise({ type: 'SeasonChanged', data: { season: valid } });
-      });
+  changeSeason(season: string, previous?: string): Result<void, DomainError> {
+    const edit = { field: 'season', current: this.#state.season, value: season, previous };
+    return this.#ensureNotDeleted().andThen(() =>
+      unlessEditConflict(edit, () =>
+        validSeason(season).map((valid) => {
+          if (valid !== this.#state.season) this.#raise({ type: 'SeasonChanged', data: { season: valid } });
+        }),
+      ),
+    );
   }
 
   /** `null` entfernt die Spielklasse. */
-  changeTier(tier: string | null): Result<void, DomainError> {
-    return this.#ensureNotDeleted().map(() => {
-      if (tier !== this.#state.tier) this.#raise({ type: 'TierChanged', data: { tier } });
-    });
+  changeTier(tier: string | null, previous?: string | null): Result<void, DomainError> {
+    const edit = { field: 'tier', current: this.#state.tier, value: tier, previous };
+    return this.#ensureNotDeleted().andThen(() =>
+      unlessEditConflict(edit, () => {
+        if (tier !== this.#state.tier) this.#raise({ type: 'TierChanged', data: { tier } });
+        return ok(undefined);
+      }),
+    );
   }
 
   /** Das Bild liegt als Datei vor; jedes Hochladen ist eine Änderung. */
@@ -173,40 +191,58 @@ export class Team {
       });
   }
 
-  assignShirtNumber(playerId: PlayerId, number: number): Result<void, DomainError> {
-    return this.#squadPlayer(playerId).map((player) => {
-      if (player.shirtNumber !== number) this.#raise({ type: 'ShirtNumberAssigned', data: { playerId, number } });
-    });
+  assignShirtNumber(playerId: PlayerId, number: number, previous?: number | null): Result<void, DomainError> {
+    return this.#squadPlayer(playerId).andThen((player) =>
+      unlessEditConflict({ field: 'shirtNumber', current: player.shirtNumber, value: number, previous }, () => {
+        if (player.shirtNumber !== number) this.#raise({ type: 'ShirtNumberAssigned', data: { playerId, number } });
+        return ok(undefined);
+      }),
+    );
   }
 
-  removeShirtNumber(playerId: PlayerId): Result<void, DomainError> {
-    return this.#squadPlayer(playerId).map((player) => {
-      if (player.shirtNumber !== null) this.#raise({ type: 'ShirtNumberRemoved', data: { playerId } });
-    });
+  removeShirtNumber(playerId: PlayerId, previous?: number | null): Result<void, DomainError> {
+    return this.#squadPlayer(playerId).andThen((player) =>
+      unlessEditConflict({ field: 'shirtNumber', current: player.shirtNumber, value: null, previous }, () => {
+        if (player.shirtNumber !== null) this.#raise({ type: 'ShirtNumberRemoved', data: { playerId } });
+        return ok(undefined);
+      }),
+    );
   }
 
-  changePosition(playerId: PlayerId, position: Position): Result<void, DomainError> {
-    return this.#squadPlayer(playerId).map((player) => {
-      if (player.position !== position) this.#raise({ type: 'PositionChanged', data: { playerId, position } });
-    });
+  changePosition(playerId: PlayerId, position: Position, previous?: Position | null): Result<void, DomainError> {
+    return this.#squadPlayer(playerId).andThen((player) =>
+      unlessEditConflict({ field: 'position', current: player.position, value: position, previous }, () => {
+        if (player.position !== position) this.#raise({ type: 'PositionChanged', data: { playerId, position } });
+        return ok(undefined);
+      }),
+    );
   }
 
-  removePosition(playerId: PlayerId): Result<void, DomainError> {
-    return this.#squadPlayer(playerId).map((player) => {
-      if (player.position !== null) this.#raise({ type: 'PositionRemoved', data: { playerId } });
-    });
+  removePosition(playerId: PlayerId, previous?: Position | null): Result<void, DomainError> {
+    return this.#squadPlayer(playerId).andThen((player) =>
+      unlessEditConflict({ field: 'position', current: player.position, value: null, previous }, () => {
+        if (player.position !== null) this.#raise({ type: 'PositionRemoved', data: { playerId } });
+        return ok(undefined);
+      }),
+    );
   }
 
-  deactivatePlayer(playerId: PlayerId): Result<void, DomainError> {
-    return this.#squadPlayer(playerId).map((player) => {
-      if (player.active) this.#raise({ type: 'PlayerDeactivated', data: { playerId } });
-    });
+  deactivatePlayer(playerId: PlayerId, previous?: boolean): Result<void, DomainError> {
+    return this.#squadPlayer(playerId).andThen((player) =>
+      unlessEditConflict({ field: 'active', current: player.active, value: false, previous }, () => {
+        if (player.active) this.#raise({ type: 'PlayerDeactivated', data: { playerId } });
+        return ok(undefined);
+      }),
+    );
   }
 
-  reactivatePlayer(playerId: PlayerId): Result<void, DomainError> {
-    return this.#squadPlayer(playerId).map((player) => {
-      if (!player.active) this.#raise({ type: 'PlayerReactivated', data: { playerId } });
-    });
+  reactivatePlayer(playerId: PlayerId, previous?: boolean): Result<void, DomainError> {
+    return this.#squadPlayer(playerId).andThen((player) =>
+      unlessEditConflict({ field: 'active', current: player.active, value: true, previous }, () => {
+        if (!player.active) this.#raise({ type: 'PlayerReactivated', data: { playerId } });
+        return ok(undefined);
+      }),
+    );
   }
 
   removePlayer(playerId: PlayerId): Result<void, DomainError> {
@@ -224,8 +260,8 @@ export class Team {
 
   // 5.3.3 Termine (gemeinsam)
 
-  rescheduleAppointment(appointmentId: AppointmentId, date: string): Result<void, DomainError> {
-    return this.#appointment(appointmentId).andThen((appointment) => appointment.reschedule(date));
+  rescheduleAppointment(appointmentId: AppointmentId, date: string, previous?: string): Result<void, DomainError> {
+    return this.#appointment(appointmentId).andThen((appointment) => appointment.reschedule(date, previous));
   }
 
   writeAppointmentNotes(appointmentId: AppointmentId): Result<void, DomainError> {
@@ -252,44 +288,44 @@ export class Team {
       });
   }
 
-  changeMatchday(matchId: AppointmentId, matchday: number): Result<void, DomainError> {
-    return this.#match(matchId).andThen((match) => match.changeMatchday(matchday));
+  changeMatchday(matchId: AppointmentId, matchday: number, previous?: number | null): Result<void, DomainError> {
+    return this.#match(matchId).andThen((match) => match.changeMatchday(matchday, previous));
   }
 
-  removeMatchday(matchId: AppointmentId): Result<void, DomainError> {
-    return this.#match(matchId).andThen((match) => match.removeMatchday());
+  removeMatchday(matchId: AppointmentId, previous?: number | null): Result<void, DomainError> {
+    return this.#match(matchId).andThen((match) => match.removeMatchday(previous));
   }
 
-  changeOpponent(matchId: AppointmentId, opponent: string): Result<void, DomainError> {
-    return this.#match(matchId).andThen((match) => match.changeOpponent(opponent));
+  changeOpponent(matchId: AppointmentId, opponent: string, previous?: string | null): Result<void, DomainError> {
+    return this.#match(matchId).andThen((match) => match.changeOpponent(opponent, previous));
   }
 
-  removeOpponent(matchId: AppointmentId): Result<void, DomainError> {
-    return this.#match(matchId).andThen((match) => match.removeOpponent());
+  removeOpponent(matchId: AppointmentId, previous?: string | null): Result<void, DomainError> {
+    return this.#match(matchId).andThen((match) => match.removeOpponent(previous));
   }
 
-  changeVenue(matchId: AppointmentId, venue: Venue): Result<void, DomainError> {
-    return this.#match(matchId).andThen((match) => match.changeVenue(venue));
+  changeVenue(matchId: AppointmentId, venue: Venue, previous?: Venue | null): Result<void, DomainError> {
+    return this.#match(matchId).andThen((match) => match.changeVenue(venue, previous));
   }
 
-  removeVenue(matchId: AppointmentId): Result<void, DomainError> {
-    return this.#match(matchId).andThen((match) => match.removeVenue());
+  removeVenue(matchId: AppointmentId, previous?: Venue | null): Result<void, DomainError> {
+    return this.#match(matchId).andThen((match) => match.removeVenue(previous));
   }
 
-  changeCompetition(matchId: AppointmentId, competition: Competition): Result<void, DomainError> {
-    return this.#match(matchId).andThen((match) => match.changeCompetition(competition));
+  changeCompetition(matchId: AppointmentId, competition: Competition, previous?: Competition | null): Result<void, DomainError> {
+    return this.#match(matchId).andThen((match) => match.changeCompetition(competition, previous));
   }
 
-  removeCompetition(matchId: AppointmentId): Result<void, DomainError> {
-    return this.#match(matchId).andThen((match) => match.removeCompetition());
+  removeCompetition(matchId: AppointmentId, previous?: Competition | null): Result<void, DomainError> {
+    return this.#match(matchId).andThen((match) => match.removeCompetition(previous));
   }
 
-  recordResult(matchId: AppointmentId, goalsFor: number, goalsAgainst: number): Result<void, DomainError> {
-    return this.#match(matchId).andThen((match) => match.recordResult(goalsFor, goalsAgainst));
+  recordResult(matchId: AppointmentId, goalsFor: number, goalsAgainst: number, previous?: MatchResult | null): Result<void, DomainError> {
+    return this.#match(matchId).andThen((match) => match.recordResult(goalsFor, goalsAgainst, previous));
   }
 
-  clearResult(matchId: AppointmentId): Result<void, DomainError> {
-    return this.#match(matchId).andThen((match) => match.clearResult());
+  clearResult(matchId: AppointmentId, previous?: MatchResult | null): Result<void, DomainError> {
+    return this.#match(matchId).andThen((match) => match.clearResult(previous));
   }
 
   // 5.3.5 Trainings
@@ -302,67 +338,112 @@ export class Team {
       });
   }
 
-  changeTrainingDuration(trainingId: AppointmentId, minutes: number): Result<void, DomainError> {
-    return this.#training(trainingId).andThen((training) => training.changeDuration(minutes));
+  changeTrainingDuration(trainingId: AppointmentId, minutes: number, previous?: number): Result<void, DomainError> {
+    return this.#training(trainingId).andThen((training) => training.changeDuration(minutes, previous));
   }
 
   /** `null` oder ein leeres Thema entfernt das Thema. */
-  changeTrainingTopic(trainingId: AppointmentId, topic: string | null): Result<void, DomainError> {
-    return this.#training(trainingId).andThen((training) => training.changeTopic(topic));
+  changeTrainingTopic(
+    trainingId: AppointmentId,
+    topic: string | null,
+    previous?: string | null,
+  ): Result<void, DomainError> {
+    return this.#training(trainingId).andThen((training) => training.changeTopic(topic, previous));
   }
 
-  changeTrainingFocus(trainingId: AppointmentId, focus: Focus): Result<void, DomainError> {
-    return this.#training(trainingId).andThen((training) => training.changeFocus(focus));
+  changeTrainingFocus(trainingId: AppointmentId, focus: Focus, previous?: Focus): Result<void, DomainError> {
+    return this.#training(trainingId).andThen((training) => training.changeFocus(focus, previous));
   }
 
   // 5.3.6 Bewertungen (gemeinsam)
   //
   // Geprüft wird in dieser Reihenfolge: Team gelöscht, Termin unbekannt, Spieler nicht im Kader,
-  // Spieler inaktiv (Regel 4), danach in der Bewertung: kein Einsatz (Regel 6), ungültiger Wert.
-  //
-  // `Result.combine([a, b])` fasst die Prüfungen von Termin und Spieler zusammen: Sind beide `Ok`,
-  // entsteht `Ok([termin, spieler])`, sonst der erste `Err` der Liste. Weil der Termin vorne steht,
-  // geht `AppointmentNotFound` vor `PlayerNotInSquad`. Beide Prüfungen laufen immer; sie lesen nur.
+  // Bearbeitungskonflikt, Spieler inaktiv (Regel 4), danach in der Bewertung: kein Einsatz
+  // (Regel 6), ungültiger Wert. Weil Regel 4 zwischen Konflikt und Bewertung liegt, prüft das Team
+  // den Konflikt hier selbst (`#editRating`) statt in der Bewertung.
 
-  gradePerformance(appointmentId: AppointmentId, playerId: PlayerId, grade: number): Result<void, DomainError> {
-    return Result.combine([this.#appointment(appointmentId), this.#activePlayer(playerId)]).andThen(
-      // Destructuring: nimmt aus `[termin, spieler]` nur den Termin; der Spieler war nur zu prüfen.
-      ([appointment]) => appointment.rating(playerId).gradePerformance(grade),
+  gradePerformance(
+    appointmentId: AppointmentId,
+    playerId: PlayerId,
+    grade: number,
+    previous?: number | null,
+  ): Result<void, DomainError> {
+    return this.#editRating(
+      this.#appointment(appointmentId).map((found) => found.rating(playerId)),
+      playerId,
+      (rating) => ({ field: 'grade', current: rating.performance.grade, value: grade, previous }),
+      (rating) => rating.gradePerformance(grade),
     );
   }
 
-  withdrawPerformanceGrade(appointmentId: AppointmentId, playerId: PlayerId): Result<void, DomainError> {
-    return Result.combine([this.#appointment(appointmentId), this.#activePlayer(playerId)]).andThen(
-      ([appointment]) => appointment.rating(playerId).withdrawPerformanceGrade(),
+  withdrawPerformanceGrade(
+    appointmentId: AppointmentId,
+    playerId: PlayerId,
+    previous?: number | null,
+  ): Result<void, DomainError> {
+    return this.#editRating(
+      this.#appointment(appointmentId).map((found) => found.rating(playerId)),
+      playerId,
+      (rating) => ({ field: 'grade', current: rating.performance.grade, value: null, previous }),
+      (rating) => rating.withdrawPerformanceGrade(),
     );
   }
 
-  gradeFairness(appointmentId: AppointmentId, playerId: PlayerId, grade: number): Result<void, DomainError> {
-    return Result.combine([this.#appointment(appointmentId), this.#activePlayer(playerId)]).andThen(
-      ([appointment]) => appointment.rating(playerId).gradeFairness(grade),
+  gradeFairness(
+    appointmentId: AppointmentId,
+    playerId: PlayerId,
+    grade: number,
+    previous?: number | null,
+  ): Result<void, DomainError> {
+    return this.#editRating(
+      this.#appointment(appointmentId).map((found) => found.rating(playerId)),
+      playerId,
+      (rating) => ({ field: 'fairness', current: rating.performance.fairness, value: grade, previous }),
+      (rating) => rating.gradeFairness(grade),
     );
   }
 
-  withdrawFairnessGrade(appointmentId: AppointmentId, playerId: PlayerId): Result<void, DomainError> {
-    return Result.combine([this.#appointment(appointmentId), this.#activePlayer(playerId)]).andThen(
-      ([appointment]) => appointment.rating(playerId).withdrawFairnessGrade(),
+  withdrawFairnessGrade(
+    appointmentId: AppointmentId,
+    playerId: PlayerId,
+    previous?: number | null,
+  ): Result<void, DomainError> {
+    return this.#editRating(
+      this.#appointment(appointmentId).map((found) => found.rating(playerId)),
+      playerId,
+      (rating) => ({ field: 'fairness', current: rating.performance.fairness, value: null, previous }),
+      (rating) => rating.withdrawFairnessGrade(),
     );
   }
 
+  /** Eine unbewertete Eigenschaft hat den Wert `null`. */
   rateAttribute(
     appointmentId: AppointmentId,
     playerId: PlayerId,
     attribute: Attribute,
     stars: number,
+    previous?: number | null,
   ): Result<void, DomainError> {
-    return Result.combine([this.#appointment(appointmentId), this.#activePlayer(playerId)]).andThen(
-      ([appointment]) => appointment.rating(playerId).rateAttribute(attribute, stars),
+    return this.#editRating(
+      this.#appointment(appointmentId).map((found) => found.rating(playerId)),
+      playerId,
+      (rating) => ({
+        field: `attributes.${attribute}`,
+        current: rating.performance.attributes[attribute] ?? null,
+        value: stars,
+        previous,
+      }),
+      (rating) => rating.rateAttribute(attribute, stars),
     );
   }
 
-  /** Auch für inaktive Spieler: Der Kommentar ist kein Leistungswert. */
+  /**
+   * Auch für inaktive Spieler: Der Kommentar ist kein Leistungswert. Er liegt als Datei vor; den
+   * Bearbeitungskonflikt prüft deshalb der Service mit dem Text der Datei.
+   */
   writeRatingComment(appointmentId: AppointmentId, playerId: PlayerId): Result<void, DomainError> {
     return Result.combine([this.#appointment(appointmentId), this.#squadPlayer(playerId)]).andThen(
+      // Destructuring: nimmt aus `[termin, spieler]` nur den Termin; der Spieler war nur zu prüfen.
       ([appointment]) => appointment.rating(playerId).writeComment(),
     );
   }
@@ -386,39 +467,59 @@ export class Team {
     matchId: AppointmentId,
     playerId: PlayerId,
     participation: Participation,
+    previous?: Participation | null,
   ): Result<void, DomainError> {
-    return Result.combine([this.#match(matchId), this.#activePlayer(playerId)]).andThen(([match]) =>
-      match.rating(playerId).recordParticipation(participation),
+    return this.#editRating(
+      this.#match(matchId).map((found) => found.rating(playerId)),
+      playerId,
+      (rating) => ({ field: 'participation', current: rating.participation, value: participation, previous }),
+      (rating) => rating.recordParticipation(participation),
     );
   }
 
-  recordGoals(matchId: AppointmentId, playerId: PlayerId, count: number): Result<void, DomainError> {
-    return Result.combine([this.#match(matchId), this.#activePlayer(playerId)]).andThen(([match]) =>
-      match.rating(playerId).recordCount('goals', count),
+  recordGoals(matchId: AppointmentId, playerId: PlayerId, count: number, previous?: number): Result<void, DomainError> {
+    return this.#editRating(
+      this.#match(matchId).map((found) => found.rating(playerId)),
+      playerId,
+      (rating) => ({ field: 'goals', current: rating.statistics.goals, value: count, previous }),
+      (rating) => rating.recordCount('goals', count),
     );
   }
 
-  recordAssists(matchId: AppointmentId, playerId: PlayerId, count: number): Result<void, DomainError> {
-    return Result.combine([this.#match(matchId), this.#activePlayer(playerId)]).andThen(([match]) =>
-      match.rating(playerId).recordCount('assists', count),
+  recordAssists(matchId: AppointmentId, playerId: PlayerId, count: number, previous?: number): Result<void, DomainError> {
+    return this.#editRating(
+      this.#match(matchId).map((found) => found.rating(playerId)),
+      playerId,
+      (rating) => ({ field: 'assists', current: rating.statistics.assists, value: count, previous }),
+      (rating) => rating.recordCount('assists', count),
     );
   }
 
-  recordSaves(matchId: AppointmentId, playerId: PlayerId, count: number): Result<void, DomainError> {
-    return Result.combine([this.#match(matchId), this.#activePlayer(playerId)]).andThen(([match]) =>
-      match.rating(playerId).recordCount('saves', count),
+  recordSaves(matchId: AppointmentId, playerId: PlayerId, count: number, previous?: number): Result<void, DomainError> {
+    return this.#editRating(
+      this.#match(matchId).map((found) => found.rating(playerId)),
+      playerId,
+      (rating) => ({ field: 'saves', current: rating.statistics.saves, value: count, previous }),
+      (rating) => rating.recordCount('saves', count),
     );
   }
 
-  showCard(matchId: AppointmentId, playerId: PlayerId, card: Card): Result<void, DomainError> {
-    return Result.combine([this.#match(matchId), this.#activePlayer(playerId)]).andThen(([match]) =>
-      match.rating(playerId).showCard(card),
+  /** Das Feld `cards.<karte>` sagt, ob die Karte gezeigt ist. */
+  showCard(matchId: AppointmentId, playerId: PlayerId, card: Card, previous?: boolean): Result<void, DomainError> {
+    return this.#editRating(
+      this.#match(matchId).map((found) => found.rating(playerId)),
+      playerId,
+      (rating) => ({ field: `cards.${card}`, current: rating.statistics.cards.includes(card), value: true, previous }),
+      (rating) => rating.showCard(card),
     );
   }
 
-  withdrawCard(matchId: AppointmentId, playerId: PlayerId, card: Card): Result<void, DomainError> {
-    return Result.combine([this.#match(matchId), this.#activePlayer(playerId)]).andThen(([match]) =>
-      match.rating(playerId).withdrawCard(card),
+  withdrawCard(matchId: AppointmentId, playerId: PlayerId, card: Card, previous?: boolean): Result<void, DomainError> {
+    return this.#editRating(
+      this.#match(matchId).map((found) => found.rating(playerId)),
+      playerId,
+      (rating) => ({ field: `cards.${card}`, current: rating.statistics.cards.includes(card), value: false, previous }),
+      (rating) => rating.withdrawCard(card),
     );
   }
 
@@ -430,9 +531,17 @@ export class Team {
 
   // 5.3.8 Trainingsbewertung
 
-  recordAttendance(trainingId: AppointmentId, playerId: PlayerId, attendance: Attendance): Result<void, DomainError> {
-    return Result.combine([this.#training(trainingId), this.#activePlayer(playerId)]).andThen(([training]) =>
-      training.rating(playerId).recordAttendance(attendance),
+  recordAttendance(
+    trainingId: AppointmentId,
+    playerId: PlayerId,
+    attendance: Attendance,
+    previous?: Attendance | null,
+  ): Result<void, DomainError> {
+    return this.#editRating(
+      this.#training(trainingId).map((found) => found.rating(playerId)),
+      playerId,
+      (rating) => ({ field: 'attendance', current: rating.attendance, value: attendance, previous }),
+      (rating) => rating.recordAttendance(attendance),
     );
   }
 
@@ -440,6 +549,23 @@ export class Team {
     return this.#training(trainingId).map((training) => {
       training.markAllPresent(this.#activePlayerIds());
     });
+  }
+
+  /**
+   * Ändert einen Wert der Bewertung eines Spielers; `rating` ist die Bewertung aus dem gefundenen
+   * Termin. `Result.combine([a, b])` fasst die Prüfungen von Termin und Spieler zusammen: Sind beide `Ok`, entsteht `Ok([termin, spieler])`, sonst der
+   * erste `Err` der Liste. Weil der Termin vorne steht, geht `AppointmentNotFound` vor
+   * `PlayerNotInSquad`. Danach folgen Bearbeitungskonflikt, Regel 4 und die Regeln der Bewertung.
+   */
+  #editRating<R extends Rating, T extends FieldValue>(
+    rating: Result<R, DomainError>,
+    playerId: PlayerId,
+    edit: (rating: R) => FieldEdit<T>,
+    change: (rating: R) => Result<void, DomainError>,
+  ): Result<void, DomainError> {
+    return Result.combine([rating, this.#squadPlayer(playerId)]).andThen(([found, player]) =>
+      unlessEditConflict(edit(found), () => this.#ensureActive(playerId, player).andThen(() => change(found))),
+    );
   }
 
   // Prüfungen
@@ -458,10 +584,8 @@ export class Team {
   }
 
   /** Regel 4: Nur aktive Kaderspieler können bewertet werden. */
-  #activePlayer(playerId: PlayerId): Result<SquadPlayer, DomainError> {
-    return this.#squadPlayer(playerId).andThen((player) =>
-      player.active ? ok(player) : err({ type: 'PlayerInactive', playerId } as const),
-    );
+  #ensureActive(playerId: PlayerId, player: SquadPlayer): Result<void, DomainError> {
+    return player.active ? ok(undefined) : err({ type: 'PlayerInactive', playerId });
   }
 
   /** Aktive Kaderspieler in der Reihenfolge des Kaders. */

@@ -80,6 +80,10 @@ export abstract class Rating {
   /** Ob Einsatz bzw. Anwesenheit erfasst ist, gleich welcher Wert. */
   protected abstract isRecorded(): boolean;
 
+  get performance(): Performance {
+    return this.#performance;
+  }
+
   gradePerformance(grade: number): Result<void, DomainError> {
     return this.requireParticipation()
       .andThen(() => validGrade(grade))
@@ -201,6 +205,14 @@ export class MatchRating extends Rating {
     return participationCounts(this.#participation);
   }
 
+  get participation(): Participation | null {
+    return this.#participation;
+  }
+
+  get statistics(): MatchStatistics {
+    return this.#statistics;
+  }
+
   protected isRecorded(): boolean {
     return this.#participation !== null;
   }
@@ -295,6 +307,10 @@ export class TrainingRating extends Rating {
 
   counts(): boolean {
     return attendanceCounts(this.#attendance);
+  }
+
+  get attendance(): Attendance | null {
+    return this.#attendance;
   }
 
   protected isRecorded(): boolean {
