@@ -16,7 +16,7 @@ export type ProblemDetails = z.infer<typeof problemDetailsSchema>;
 
 const VALIDATION_ERROR = { type: 'ValidationError', title: 'Die Eingabe ist ungültig.' };
 const NOT_FOUND = { type: 'NotFound', title: 'Die Ressource existiert nicht.' };
-const INTERNAL_ERROR = { type: 'InternalError', title: 'Ein unerwarteter Fehler ist aufgetreten.' };
+export const INTERNAL_ERROR = { type: 'InternalError', title: 'Ein unerwarteter Fehler ist aufgetreten.' };
 
 /** Fehler, die Fastify selbst vor dem Handler erzeugt (z. B. zu großer Body, falscher Content-Type). */
 const requestErrors = new Map([
