@@ -1,3 +1,4 @@
+import { err, ok, type Result } from 'neverthrow';
 import { z } from 'zod';
 import {
   attendanceSchema,
@@ -218,6 +219,35 @@ export const teamEventSchema = z.discriminatedUnion('type', [
 ]);
 
 export type TeamEvent = z.infer<typeof teamEventSchema>;
+
+// Version (5.1.2)
+
+/**
+ * Version der Event-Schemas. Sie steht nicht im Payload, sondern in den Metadaten jedes Events.
+ * Bisher gibt es jeden Event-Typ nur in Version 1. Neue optionale Felder liest das Schema tolerant
+ * ohne neue Version; erst eine inkompatible Änderung bekommt eine neue Version, deren ältere
+ * Events beim Lesen in die neue Form umgewandelt werden (Upcasting).
+ */
+export const TEAM_EVENT_VERSION = 1;
+
+/** Metadaten, mit denen jedes Team-Event gespeichert wird. */
+export const teamEventMetadata = { version: TEAM_EVENT_VERSION } as const;
+
+const teamEventMetadataSchema = z.object({ version: z.literal(TEAM_EVENT_VERSION) });
+
+/** Ein Event, wie es im Event Store steht: Typ, Daten und Metadaten noch ungeprüft. */
+export type UncheckedTeamEvent = { type: string; data: unknown; metadata: unknown };
+
+/**
+ * Prüft ein gespeichertes Event: erst die Version aus den Metadaten, dann den Payload mit dem
+ * Schema seines Typs. Der Fehler beschreibt nur, was nicht passt, ohne die Daten zu wiederholen.
+ */
+export function parseTeamEvent(stored: UncheckedTeamEvent): Result<TeamEvent, string> {
+  const metadata = teamEventMetadataSchema.safeParse(stored.metadata);
+  if (!metadata.success) return err(`Unbekannte Event-Version: ${z.prettifyError(metadata.error)}`);
+  const parsed = teamEventSchema.safeParse({ type: stored.type, data: stored.data });
+  return parsed.success ? ok(parsed.data) : err(z.prettifyError(parsed.error));
+}
 
 /** Events, die einen bestehenden Termin ändern, unabhängig von seiner Art. */
 export type AppointmentEvent = Extract<

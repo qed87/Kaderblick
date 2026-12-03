@@ -1,4 +1,4 @@
-import type { TeamEvent } from '../../src/domain/events.ts';
+import { type TeamEvent, teamEventMetadata } from '../../src/domain/events.ts';
 import type { TeamEventRecord } from '../../src/projections/projection.ts';
 import type { SubscribeToTeamEvents, TeamEventHandlers } from '../../src/repositories/kurrentTeamEvents.ts';
 import type { Revision } from '../../src/repositories/teamRepository.ts';
@@ -32,6 +32,7 @@ export class ScenarioTeamEvents {
       streamId: `team-${teamId}`,
       type: event.type,
       data: event.data,
+      metadata: teamEventMetadata,
       revision,
       recordedAt: new Date(),
       position: { commit: position, prepare: position },

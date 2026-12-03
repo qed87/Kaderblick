@@ -9,8 +9,8 @@ export type RepositoryUnderTest = {
   repository: TeamRepository;
   /** Löscht den Stream endgültig (Tombstone). */
   tombstone(teamId: TeamId): Promise<void>;
-  /** Schreibt ein Event ohne Prüfung. */
-  appendRaw(teamId: TeamId, type: string, data: unknown): Promise<void>;
+  /** Schreibt ein Event ohne Prüfung; ohne `metadata` mit den Metadaten der aktuellen Version. */
+  appendRaw(teamId: TeamId, type: string, data: unknown, metadata?: unknown): Promise<void>;
   close?(): Promise<void>;
 };
 
@@ -154,6 +154,22 @@ export function describeTeamRepository(name: string, setup: () => Promise<Reposi
 
       assert.equal((await subject.repository.load(teamId))._unsafeUnwrapErr().type, 'InvalidEvent');
     });
+
+    for (const [description, metadata] of [
+      ['ohne Version', {}],
+      ['mit unbekannter Version', { version: 2 }],
+    ] as const) {
+      it(`liefert InvalidEvent für ein Event ${description}`, async () => {
+        const teamId = freshTeamId();
+        await subject.repository.save(teamId, newTeam(teamId), null);
+        await subject.appendRaw(teamId, 'TeamRenamed', { name: 'U19 II' }, metadata);
+
+        const error = (await subject.repository.load(teamId))._unsafeUnwrapErr();
+        assert.ok(error.type === 'InvalidEvent');
+        assert.equal(error.revision, 1n);
+        assert.match(error.message, /Event-Version/);
+      });
+    }
 
     it('liefert InvalidEvent, wenn der Stream nicht mit TeamCreated beginnt', async () => {
       const teamId = freshTeamId();

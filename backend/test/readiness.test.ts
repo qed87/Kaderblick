@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import type { FastifyInstance } from 'fastify';
+import { teamEventMetadata } from '../src/domain/events.ts';
 import type { GlobalPosition } from '../src/projections/projection.ts';
 import { RESUBSCRIBE_DELAY_MS } from '../src/plugins/readModels.ts';
 import type { SubscribeToTeamEvents, TeamEventHandlers } from '../src/repositories/kurrentTeamEvents.ts';
@@ -64,6 +65,7 @@ describe('Bereitschaft', () => {
       streamId: 'team-7',
       type: 'TeamCreated',
       data: { teamId: 7, name: 'U19', season: '2026_27', tier: null },
+      metadata: teamEventMetadata,
       revision: 0n,
       recordedAt: new Date(),
       position: { commit: 42n, prepare: 42n },

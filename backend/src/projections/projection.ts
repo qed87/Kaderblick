@@ -1,6 +1,5 @@
 import type { FastifyBaseLogger } from 'fastify';
-import { z } from 'zod';
-import { teamEventSchema } from '../domain/events.ts';
+import { parseTeamEvent, type UncheckedTeamEvent } from '../domain/events.ts';
 import type { Revision } from '../repositories/teamRepository.ts';
 import { type TeamId, teamIdSchema } from '../schemas/ids.ts';
 import type { ReadModels } from './readModels.ts';
@@ -9,10 +8,8 @@ import type { ReadModels } from './readModels.ts';
 export type GlobalPosition = { commit: bigint; prepare: bigint };
 
 /** Ein Event aus `$all`, wie es die Subscription liefert: noch ungeprüft. */
-export type TeamEventRecord = {
+export type TeamEventRecord = UncheckedTeamEvent & {
   streamId: string;
-  type: string;
-  data: unknown;
   revision: Revision;
   recordedAt: Date;
   position: GlobalPosition;
@@ -65,18 +62,27 @@ export class Projection {
     if (record.type.startsWith('$')) return;
 
     const teamId = teamIdOf(record.streamId);
-    const parsed = teamEventSchema.safeParse({ type: record.type, data: record.data });
-    if (teamId === undefined || !parsed.success) {
+    const skip = (reason: string) => {
       // Nur Stream, Revision und Typ: Die Daten eines fehlerhaften Events werden nie protokolliert.
       this.#log.error(
         { streamId: record.streamId, revision: String(record.revision), eventType: record.type },
-        `Ungültiges Event übersprungen${parsed.success ? '' : `: ${z.prettifyError(parsed.error)}`}`,
+        `Ungültiges Event übersprungen${reason}`,
       );
+    };
+    if (teamId === undefined) {
+      skip('');
       return;
     }
 
-    this.#readModels.apply({ teamId, revision: record.revision, recordedAt: record.recordedAt, event: parsed.data });
-    this.#resolveWaiters(teamId, record.revision);
+    parseTeamEvent(record).match(
+      (event) => {
+        this.#readModels.apply({ teamId, revision: record.revision, recordedAt: record.recordedAt, event });
+        this.#resolveWaiters(teamId, record.revision);
+      },
+      (message) => {
+        skip(`: ${message}`);
+      },
+    );
   }
 
   /** Die Subscription hat alle bis zum Start gespeicherten Events geliefert. */
