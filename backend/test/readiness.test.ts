@@ -37,7 +37,7 @@ afterEach(async () => {
 describe('Bereitschaft', () => {
   it('meldet 503 über /health und für fachliche Anfragen, bis die Read-Models aufgebaut sind', async () => {
     const events = new ControlledEvents();
-    fastify = await buildTestApp({}, events.subscribe);
+    fastify = await buildTestApp({ subscribeToTeamEvents: events.subscribe });
 
     const health = await fastify.inject({ method: 'GET', url: '/api/v1/health' });
     assert.equal(health.statusCode, 503);
@@ -56,7 +56,7 @@ describe('Bereitschaft', () => {
 
   it('setzt nach einem Abbruch an der zuletzt verarbeiteten Position fort und bleibt bereit', async (t) => {
     const events = new ControlledEvents();
-    fastify = await buildTestApp({}, events.subscribe);
+    fastify = await buildTestApp({ subscribeToTeamEvents: events.subscribe });
     t.mock.timers.enable({ apis: ['setTimeout'] });
 
     assert.equal(events.subscriptions[0]?.from, undefined, 'beim Start von Anfang an');
@@ -81,7 +81,7 @@ describe('Bereitschaft', () => {
 
   it('beendet die Subscription beim Schließen und startet danach keine neue', async (t) => {
     const events = new ControlledEvents();
-    const app = await buildTestApp({}, events.subscribe);
+    const app = await buildTestApp({ subscribeToTeamEvents: events.subscribe });
     t.mock.timers.enable({ apis: ['setTimeout'] });
 
     await app.close();

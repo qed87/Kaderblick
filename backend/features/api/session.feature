@@ -1,4 +1,3 @@
-@wip
 Feature: Login and logout
   A trainer logs in with their personal access key only; the key alone identifies
   the trainer. After that a session cookie authenticates every request, so the key

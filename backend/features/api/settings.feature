@@ -1,4 +1,3 @@
-@wip
 Feature: Trainer settings and the active team
   Each trainer has their own settings: the active team, the default training
   duration and the colour theme. They apply on all of the trainer's devices and
@@ -106,7 +105,7 @@ Feature: Trainer settings and the active team
       | 2            | 60               | light |
     And "max.muster@example.org" is logged in
     When the trainer changes the setting "theme" to "dark"
-    Then the stored settings of "erika.muster@example.org" are:
+    Then the stored settings of "erika.muster@example.org" remain:
       | activeTeamId | trainingDuration | theme |
       | 2            | 60               | light |
 

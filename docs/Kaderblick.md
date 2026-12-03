@@ -1161,9 +1161,10 @@ Das Backend bietet eine REST-API für das Frontend. Frontend und Backend laufen 
 
 #### 6.1.2 Authentifizierung
 
-- Alle Endpunkte außer Anmeldung, Health und Version setzen eine gültige Sitzung voraus (Session-Cookie, siehe [4.1](#41-ersteinrichtung-und-anmeldung)). Ohne gültige Sitzung: `401 Unauthenticated`.
+- Alle Endpunkte außer Anmelden, Abmelden, Health und Version setzen eine gültige Sitzung voraus (Session-Cookie, siehe [4.1](#41-ersteinrichtung-und-anmeldung)). Ohne gültige Sitzung: `401 Unauthenticated`. Unbekannte Endpunkte antworten auch ohne Sitzung mit `404 NotFound`; die API-Dokumentation (nur in der Entwicklung) ist ohne Anmeldung erreichbar.
+- Das Session-Cookie enthält nur die `trainerId`, gilt nur für `/api` und ist `HttpOnly`, `Secure` und `SameSite=Strict`.
 - Bei jeder Anfrage prüft das Backend, ob die `trainerId` der Sitzung noch in der Trainer-Konfiguration steht.
-- Die Anmeldung ist durch `@fastify/rate-limit` geschützt (5 Fehlversuche pro IP in 15 Minuten, dann `429`).
+- Die Anmeldung ist durch `@fastify/rate-limit` geschützt (5 Fehlversuche pro IP in 15 Minuten, dann `429`). Jeder Versuch belegt zunächst einen Platz, eine erfolgreiche Anmeldung gibt ihn zurück; so zählen nur Fehlversuche, und auch gleichzeitige Versuche umgehen das Limit nicht.
 - Schutz vor Cross-Site-Requests bietet das Cookie-Attribut `SameSite=Strict`. CORS ist nicht freigegeben.
 
 #### 6.1.3 Einzelfeld-Änderungen
@@ -1239,7 +1240,7 @@ Fehlerantworten enthalten nie personenbezogene Daten, Stacktraces oder interne D
 | `413` | Bild größer als 5 MB |
 | `415` | Bild ist kein JPEG |
 | `422` | Fachlich unzulässig (`InvalidName`, `InvalidSeason`, `PlayerInactive`, `NotParticipating`, `InvalidValue`, `CardAlreadyShown`, `CardNotShown`, `LastTeam`) |
-| `429` | Zu viele Anmeldeversuche |
+| `429` | `TooManyRequests`: zu viele fehlgeschlagene Anmeldungen |
 | `503` | Backend noch nicht bereit (Read-Models werden aufgebaut) |
 | `500` | Unerwarteter Fehler; wird protokolliert (nur mit IDs) |
 

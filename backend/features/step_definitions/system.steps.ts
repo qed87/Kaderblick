@@ -14,3 +14,9 @@ Then('the response status is {int}', function (this: KaderblickWorld, status: nu
 Then('the response contains the version of the backend', function (this: KaderblickWorld) {
   assert.deepEqual(this.response.json(), { version: TEST_VERSION });
 });
+
+Then('the response is an error {string} with status {int}', function (this: KaderblickWorld, type: string, status: number) {
+  assert.equal(this.response.statusCode, status);
+  assert.match(this.response.headers['content-type'] ?? '', /^application\/problem\+json/);
+  assert.equal(this.response.json<{ type: string }>().type, type);
+});
