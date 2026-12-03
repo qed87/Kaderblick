@@ -1,4 +1,5 @@
 import { errAsync, okAsync, type ResultAsync } from 'neverthrow';
+import { teamEventMetadata } from '../../src/domain/events.ts';
 import type { Team } from '../../src/domain/team.ts';
 import {
   type LoadedTeam,
@@ -12,6 +13,10 @@ import {
 import type { TeamId } from '../../src/schemas/ids.ts';
 
 const TOMBSTONED = Symbol('tombstoned');
+
+function asJson(value: unknown): unknown {
+  return value === undefined ? undefined : (JSON.parse(JSON.stringify(value)) as unknown);
+}
 
 /**
  * `TeamRepository` im Speicher für Service- und Routentests. Verhält sich wie die KurrentDB-
@@ -39,7 +44,7 @@ export class InMemoryTeamRepository implements TeamRepository {
     const current = stream?.at(-1)?.revision ?? null;
     if (current !== expectedRevision) return errAsync({ type: 'ConcurrencyConflict', teamId });
     const stored = [...(stream ?? [])];
-    for (const event of events) this.#append(stored, event.type, event.data);
+    for (const event of events) this.#append(stored, event.type, event.data, teamEventMetadata);
     this.#streams.set(name, stored);
     return okAsync(BigInt(stored.length - 1));
   }
@@ -49,17 +54,17 @@ export class InMemoryTeamRepository implements TeamRepository {
     this.#streams.set(teamStreamName(teamId), TOMBSTONED);
   }
 
-  /** Nur für Tests: schreibt ein Event ohne Prüfung, z. B. eines mit ungültigen Daten. */
-  appendRaw(teamId: TeamId, type: string, data: unknown): void {
+  /** Nur für Tests: schreibt ein Event ohne Prüfung, z. B. eines mit ungültigen Daten oder Metadaten. */
+  appendRaw(teamId: TeamId, type: string, data: unknown, metadata: unknown = teamEventMetadata): void {
     const name = teamStreamName(teamId);
     const stream = this.#streams.get(name);
     const stored = stream === TOMBSTONED || !stream ? [] : stream;
-    this.#append(stored, type, data);
+    this.#append(stored, type, data, metadata);
     this.#streams.set(name, stored);
   }
 
-  #append(stored: StoredEvent[], type: string, data: unknown): void {
-    // Wie beim Speichern in KurrentDB: Die Daten gehen als JSON hin und zurück.
-    stored.push({ type, data: JSON.parse(JSON.stringify(data)) as unknown, revision: BigInt(stored.length) });
+  #append(stored: StoredEvent[], type: string, data: unknown, metadata: unknown): void {
+    // Wie beim Speichern in KurrentDB: Daten und Metadaten gehen als JSON hin und zurück.
+    stored.push({ type, data: asJson(data), metadata: asJson(metadata), revision: BigInt(stored.length) });
   }
 }

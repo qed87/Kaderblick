@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { teamEventSchema } from '../src/domain/events.ts';
+import { parseTeamEvent, teamEventMetadata, teamEventSchema } from '../src/domain/events.ts';
 
 const playerId = '7d4a2c1e-9b3f-4e8a-a6d2-5c1f0e9b8a7d';
 const appointmentId = '3b9e1f4a-2c7d-4e5b-9a8f-1d6c0b2e4f7a';
@@ -124,5 +124,34 @@ describe('teamEventSchema', () => {
   it('übernimmt unbekannte Felder im Payload nicht', () => {
     const parsed = teamEventSchema.parse({ type: 'TeamRenamed', data: { name: 'U19', extra: 1 } });
     assert.deepEqual(parsed, { type: 'TeamRenamed', data: { name: 'U19' } });
+  });
+});
+
+describe('parseTeamEvent', () => {
+  const renamed = { type: 'TeamRenamed', data: { name: 'U19 II' } };
+
+  it('liest ein Event der aktuellen Version', () => {
+    assert.deepEqual(parseTeamEvent({ ...renamed, metadata: teamEventMetadata })._unsafeUnwrap(), renamed);
+  });
+
+  it('übernimmt weitere Felder in den Metadaten nicht in das Event', () => {
+    const metadata = { ...teamEventMetadata, $correlationId: 'abc' };
+    assert.deepEqual(parseTeamEvent({ ...renamed, metadata })._unsafeUnwrap(), renamed);
+  });
+
+  for (const [description, metadata] of [
+    ['ohne Metadaten', undefined],
+    ['ohne Version', {}],
+    ['mit unbekannter Version', { version: 2 }],
+    ['mit Version als Text', { version: '1' }],
+  ] as const) {
+    it(`lehnt ein Event ${description} ab`, () => {
+      assert.match(parseTeamEvent({ ...renamed, metadata })._unsafeUnwrapErr(), /Event-Version/);
+    });
+  }
+
+  it('lehnt ein Event ab, dessen Payload nicht zum Schema passt, ohne die Daten zu nennen', () => {
+    const error = parseTeamEvent({ type: 'TeamRenamed', data: { name: 42 }, metadata: teamEventMetadata });
+    assert.doesNotMatch(error._unsafeUnwrapErr(), /42/);
   });
 });

@@ -1,6 +1,5 @@
 import { err, ok, Result, type ResultAsync } from 'neverthrow';
-import { z } from 'zod';
-import { type TeamEvent, teamEventSchema } from '../domain/events.ts';
+import { parseTeamEvent, type TeamEvent, type UncheckedTeamEvent } from '../domain/events.ts';
 import { Team } from '../domain/team.ts';
 import type { TeamId } from '../schemas/ids.ts';
 
@@ -41,14 +40,16 @@ export function teamStreamName(teamId: TeamId): string {
   return `${TEAM_STREAM_PREFIX}${teamId}`;
 }
 
-/** Ein Event, wie es im Event Store steht: Typ und Daten noch ungeprüft. */
-export type StoredEvent = { type: string; data: unknown; revision: Revision };
+/** Ein Event, wie es im Event Store steht: noch ungeprüft, mit seiner Revision. */
+export type StoredEvent = UncheckedTeamEvent & { revision: Revision };
 
 function parseEvent(teamId: TeamId, stored: StoredEvent): Result<TeamEvent, TeamRepositoryError> {
-  const parsed = teamEventSchema.safeParse({ type: stored.type, data: stored.data });
-  return parsed.success
-    ? ok(parsed.data)
-    : err({ type: 'InvalidEvent', teamId, revision: stored.revision, message: z.prettifyError(parsed.error) });
+  return parseTeamEvent(stored).mapErr((message) => ({
+    type: 'InvalidEvent',
+    teamId,
+    revision: stored.revision,
+    message,
+  }));
 }
 
 /** Prüft jedes gelesene Event mit seinem Zod-Schema und baut daraus das Team. */

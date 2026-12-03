@@ -18,6 +18,8 @@
     "test:features": "cucumber-js"
   },
   "dependencies": {
+    "@fastify/rate-limit": "^11.3.0",
+    "@fastify/secure-session": "^8.4.2",
     "@fastify/swagger": "^9.9.5",
     "@fastify/swagger-ui": "^6.1.4",
     "@kurrent/kurrentdb-client": "^1.3.2",

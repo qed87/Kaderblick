@@ -16,6 +16,7 @@
 - Events beschreiben fachliche Tatsachen in der Vergangenheitsform (`OrderPlaced`, `OrderCancelled`), keine technischen Änderungen (`OrderUpdated`).
 - Jedes Event-Payload ist als Zod-Schema definiert. Beim Lesen aus KurrentDB wird jedes Event damit validiert.
 - Events sind unveränderlich. Änderungen am Schema erfolgen über neue Event-Typen oder Versionen, nie durch Umdeuten bestehender Events.
+- Die Version eines Events steht in seinen Metadaten, nicht im Payload. Neue optionale Felder werden tolerant gelesen, ohne neue Version. Eine inkompatible Änderung bekommt eine neue Version; ältere Events werden beim Lesen per Upcasting in die aktuelle Form umgewandelt.
 
 ## Personenbezogene Daten (DSGVO)
 - Personenbezogene Daten stehen nie direkt in Events: Namen, Geburtsdaten, Freitexte über Personen (Notizen, Kommentare) und Fotos.

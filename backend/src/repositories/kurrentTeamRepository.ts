@@ -8,6 +8,7 @@ import {
   WrongExpectedVersionError,
 } from '@kurrent/kurrentdb-client';
 import { okAsync, ResultAsync } from 'neverthrow';
+import { teamEventMetadata } from '../domain/events.ts';
 import type { Team } from '../domain/team.ts';
 import type { TeamId } from '../schemas/ids.ts';
 import {
@@ -28,7 +29,8 @@ async function readStoredEvents(client: KurrentDBClient, streamName: string): Pr
   const stored: StoredEvent[] = [];
   for await (const resolved of client.readStream(streamName)) {
     if (resolved.event) {
-      stored.push({ type: resolved.event.type, data: resolved.event.data, revision: resolved.event.revision });
+      const { type, data, metadata, revision } = resolved.event;
+      stored.push({ type, data, metadata, revision });
     }
   }
   return stored;
@@ -70,7 +72,7 @@ export class KurrentTeamRepository implements TeamRepository {
     return ResultAsync.fromPromise(
       this.#client.appendToStream(
         teamStreamName(teamId),
-        events.map((event) => jsonEvent({ type: event.type, data: event.data })),
+        events.map((event) => jsonEvent({ type: event.type, data: event.data, metadata: teamEventMetadata })),
         // Optimistisches Sperren: nie ANY für den Stream eines Aggregates.
         { streamState: expectedRevision ?? NO_STREAM },
       ),

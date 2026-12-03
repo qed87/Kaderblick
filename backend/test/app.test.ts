@@ -20,7 +20,7 @@ describe('App', () => {
       ['development', 200],
       ['production', 404],
     ] as const) {
-      const fastify = await buildTestApp({ nodeEnv });
+      const fastify = await buildTestApp({ config: { nodeEnv } });
       try {
         const response = await fastify.inject({ method: 'GET', url: '/api/v1/docs/json' });
         assert.equal(response.statusCode, expected, nodeEnv);
