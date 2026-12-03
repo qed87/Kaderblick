@@ -4,7 +4,7 @@ import type { AppointmentId, PlayerId } from '../schemas/ids.ts';
 import type { DomainError } from './errors.ts';
 import type { AppointmentEvent, MatchEvent, MatchScheduled, TrainingEvent, TrainingScheduled } from './events.ts';
 import { MatchRating, type Rating, type RatingChange, TrainingRating } from './rating.ts';
-import { wholeNumber } from './values.ts';
+import { unlessEditConflict, wholeNumber } from './values.ts';
 
 type AppointmentChange = AppointmentEvent | MatchEvent | TrainingEvent | RatingChange;
 
@@ -63,6 +63,9 @@ function sameFocus(a: Focus, b: Focus): boolean {
  * den Termin zurück.
  *
  * `R` ist die Bewertungsart des Termins; jede Unterklasse erzeugt sie über `createRating`.
+ *
+ * Änderungsmethoden nehmen als letzten Parameter `previous`, den Wert, den der Trainer zuletzt
+ * gesehen hat (siehe `unlessEditConflict`). `null` heißt „war leer“, ohne Angabe wird nicht verglichen.
  */
 export abstract class Appointment<R extends Rating> {
   readonly id: AppointmentId;
@@ -93,9 +96,11 @@ export abstract class Appointment<R extends Rating> {
     this.#ratings.delete(playerId);
   }
 
-  reschedule(date: string): Result<void, DomainError> {
-    if (date !== this.#date) this.raise({ type: 'AppointmentRescheduled', data: { appointmentId: this.id, date } });
-    return ok(undefined);
+  reschedule(date: string, previous?: string): Result<void, DomainError> {
+    return unlessEditConflict({ field: 'date', current: this.#date, value: date, previous }, () => {
+      if (date !== this.#date) this.raise({ type: 'AppointmentRescheduled', data: { appointmentId: this.id, date } });
+      return ok(undefined);
+    });
   }
 
   /** Die Notiz liegt als Datei vor; jedes Schreiben ist eine Änderung. */
@@ -154,12 +159,14 @@ export abstract class Appointment<R extends Rating> {
   }
 }
 
+export type MatchResult = { goalsFor: number; goalsAgainst: number };
+
 export class Match extends Appointment<MatchRating> {
   #matchday: number | null;
   #opponent: string | null;
   #venue: Venue | null;
   #competition: Competition | null;
-  #result: { goalsFor: number; goalsAgainst: number } | null = null;
+  #result: MatchResult | null = null;
 
   constructor(scheduled: MatchScheduled, raise: RaiseEvent) {
     super(scheduled.appointmentId, scheduled.date, raise);
@@ -192,68 +199,90 @@ export class Match extends Appointment<MatchRating> {
     for (const playerId of activePlayerIds) this.rating(playerId).markStarting();
   }
 
-  changeMatchday(matchday: number): Result<void, DomainError> {
-    return wholeNumber('matchday', matchday, 1).map((valid) => {
-      if (valid !== this.#matchday) {
-        this.raise({ type: 'MatchdayChanged', data: { appointmentId: this.id, matchday: valid } });
-      }
-    });
-  }
-
-  removeMatchday(): Result<void, DomainError> {
-    if (this.#matchday !== null) this.raise({ type: 'MatchdayRemoved', data: { appointmentId: this.id } });
-    return ok(undefined);
-  }
-
-  changeOpponent(opponent: string): Result<void, DomainError> {
-    return validOpponent(opponent).map((valid) => {
-      if (valid !== this.#opponent) {
-        this.raise({ type: 'OpponentChanged', data: { appointmentId: this.id, opponent: valid } });
-      }
-    });
-  }
-
-  removeOpponent(): Result<void, DomainError> {
-    if (this.#opponent !== null) this.raise({ type: 'OpponentRemoved', data: { appointmentId: this.id } });
-    return ok(undefined);
-  }
-
-  changeVenue(venue: Venue): Result<void, DomainError> {
-    if (venue !== this.#venue) this.raise({ type: 'VenueChanged', data: { appointmentId: this.id, venue } });
-    return ok(undefined);
-  }
-
-  removeVenue(): Result<void, DomainError> {
-    if (this.#venue !== null) this.raise({ type: 'VenueRemoved', data: { appointmentId: this.id } });
-    return ok(undefined);
-  }
-
-  changeCompetition(competition: Competition): Result<void, DomainError> {
-    if (competition !== this.#competition) {
-      this.raise({ type: 'CompetitionChanged', data: { appointmentId: this.id, competition } });
-    }
-    return ok(undefined);
-  }
-
-  removeCompetition(): Result<void, DomainError> {
-    if (this.#competition !== null) this.raise({ type: 'CompetitionRemoved', data: { appointmentId: this.id } });
-    return ok(undefined);
-  }
-
-  recordResult(goalsFor: number, goalsAgainst: number): Result<void, DomainError> {
-    return wholeNumber('goalsFor', goalsFor, 0)
-      .andThen(() => wholeNumber('goalsAgainst', goalsAgainst, 0))
-      .map(() => {
-        const unchanged = this.#result?.goalsFor === goalsFor && this.#result.goalsAgainst === goalsAgainst;
-        if (!unchanged) {
-          this.raise({ type: 'MatchResultRecorded', data: { appointmentId: this.id, goalsFor, goalsAgainst } });
+  changeMatchday(matchday: number, previous?: number | null): Result<void, DomainError> {
+    return unlessEditConflict({ field: 'matchday', current: this.#matchday, value: matchday, previous }, () =>
+      wholeNumber('matchday', matchday, 1).map((valid) => {
+        if (valid !== this.#matchday) {
+          this.raise({ type: 'MatchdayChanged', data: { appointmentId: this.id, matchday: valid } });
         }
-      });
+      }),
+    );
   }
 
-  clearResult(): Result<void, DomainError> {
-    if (this.#result !== null) this.raise({ type: 'MatchResultCleared', data: { appointmentId: this.id } });
-    return ok(undefined);
+  removeMatchday(previous?: number | null): Result<void, DomainError> {
+    return unlessEditConflict({ field: 'matchday', current: this.#matchday, value: null, previous }, () => {
+      if (this.#matchday !== null) this.raise({ type: 'MatchdayRemoved', data: { appointmentId: this.id } });
+      return ok(undefined);
+    });
+  }
+
+  changeOpponent(opponent: string, previous?: string | null): Result<void, DomainError> {
+    // Verglichen wird der Gegner, wie er gespeichert würde: ohne Leerzeichen am Rand.
+    return unlessEditConflict({ field: 'opponent', current: this.#opponent, value: opponent.trim(), previous }, () =>
+      validOpponent(opponent).map((valid) => {
+        if (valid !== this.#opponent) {
+          this.raise({ type: 'OpponentChanged', data: { appointmentId: this.id, opponent: valid } });
+        }
+      }),
+    );
+  }
+
+  removeOpponent(previous?: string | null): Result<void, DomainError> {
+    return unlessEditConflict({ field: 'opponent', current: this.#opponent, value: null, previous }, () => {
+      if (this.#opponent !== null) this.raise({ type: 'OpponentRemoved', data: { appointmentId: this.id } });
+      return ok(undefined);
+    });
+  }
+
+  changeVenue(venue: Venue, previous?: Venue | null): Result<void, DomainError> {
+    return unlessEditConflict({ field: 'venue', current: this.#venue, value: venue, previous }, () => {
+      if (venue !== this.#venue) this.raise({ type: 'VenueChanged', data: { appointmentId: this.id, venue } });
+      return ok(undefined);
+    });
+  }
+
+  removeVenue(previous?: Venue | null): Result<void, DomainError> {
+    return unlessEditConflict({ field: 'venue', current: this.#venue, value: null, previous }, () => {
+      if (this.#venue !== null) this.raise({ type: 'VenueRemoved', data: { appointmentId: this.id } });
+      return ok(undefined);
+    });
+  }
+
+  changeCompetition(competition: Competition, previous?: Competition | null): Result<void, DomainError> {
+    return unlessEditConflict({ field: 'competition', current: this.#competition, value: competition, previous }, () => {
+      if (competition !== this.#competition) {
+        this.raise({ type: 'CompetitionChanged', data: { appointmentId: this.id, competition } });
+      }
+      return ok(undefined);
+    });
+  }
+
+  removeCompetition(previous?: Competition | null): Result<void, DomainError> {
+    return unlessEditConflict({ field: 'competition', current: this.#competition, value: null, previous }, () => {
+      if (this.#competition !== null) this.raise({ type: 'CompetitionRemoved', data: { appointmentId: this.id } });
+      return ok(undefined);
+    });
+  }
+
+  recordResult(goalsFor: number, goalsAgainst: number, previous?: MatchResult | null): Result<void, DomainError> {
+    const value = { goalsFor, goalsAgainst };
+    return unlessEditConflict({ field: 'result', current: this.#result, value, previous }, () =>
+      wholeNumber('goalsFor', goalsFor, 0)
+        .andThen(() => wholeNumber('goalsAgainst', goalsAgainst, 0))
+        .map(() => {
+          const unchanged = this.#result?.goalsFor === goalsFor && this.#result.goalsAgainst === goalsAgainst;
+          if (!unchanged) {
+            this.raise({ type: 'MatchResultRecorded', data: { appointmentId: this.id, goalsFor, goalsAgainst } });
+          }
+        }),
+    );
+  }
+
+  clearResult(previous?: MatchResult | null): Result<void, DomainError> {
+    return unlessEditConflict({ field: 'result', current: this.#result, value: null, previous }, () => {
+      if (this.#result !== null) this.raise({ type: 'MatchResultCleared', data: { appointmentId: this.id } });
+      return ok(undefined);
+    });
   }
 
   override apply(event: AppointmentChange): void {
@@ -326,29 +355,40 @@ export class Training extends Appointment<TrainingRating> {
     for (const playerId of activePlayerIds) this.rating(playerId).markPresent();
   }
 
-  changeDuration(minutes: number): Result<void, DomainError> {
-    return validTrainingDuration(minutes).map((valid) => {
-      if (valid !== this.#duration) {
-        this.raise({ type: 'TrainingDurationChanged', data: { appointmentId: this.id, minutes: valid } });
-      }
-    });
+  changeDuration(minutes: number, previous?: number): Result<void, DomainError> {
+    return unlessEditConflict({ field: 'duration', current: this.#duration, value: minutes, previous }, () =>
+      validTrainingDuration(minutes).map((valid) => {
+        if (valid !== this.#duration) {
+          this.raise({ type: 'TrainingDurationChanged', data: { appointmentId: this.id, minutes: valid } });
+        }
+      }),
+    );
   }
 
   /** `null` oder ein leeres Thema entfernt das Thema. */
-  changeTopic(topic: string | null): Result<void, DomainError> {
+  changeTopic(topic: string | null, previous?: string | null): Result<void, DomainError> {
     const normalized = normalizeTopic(topic);
-    if (normalized !== this.#topic) {
-      this.raise({ type: 'TrainingTopicChanged', data: { appointmentId: this.id, topic: normalized } });
-    }
-    return ok(undefined);
+    return unlessEditConflict({ field: 'topic', current: this.#topic, value: normalized, previous }, () => {
+      if (normalized !== this.#topic) {
+        this.raise({ type: 'TrainingTopicChanged', data: { appointmentId: this.id, topic: normalized } });
+      }
+      return ok(undefined);
+    });
   }
 
-  changeFocus(focus: Focus): Result<void, DomainError> {
+  /** Die Reihenfolge der Schwerpunkte zählt nicht, auch nicht beim Vergleich mit `previous`. */
+  changeFocus(focus: Focus, previous?: Focus): Result<void, DomainError> {
     const normalized = normalizeFocus(focus);
-    if (!sameFocus(normalized, this.#focus)) {
-      this.raise({ type: 'TrainingFocusChanged', data: { appointmentId: this.id, focus: normalized } });
-    }
-    return ok(undefined);
+    return unlessEditConflict(
+      { field: 'focus', current: this.#focus, value: normalized, previous },
+      () => {
+        if (!sameFocus(normalized, this.#focus)) {
+          this.raise({ type: 'TrainingFocusChanged', data: { appointmentId: this.id, focus: normalized } });
+        }
+        return ok(undefined);
+      },
+      sameFocus,
+    );
   }
 
   override apply(event: AppointmentChange): void {

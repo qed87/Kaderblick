@@ -1,0 +1,93 @@
+%%{init: {"theme":"base","themeVariables":{"primaryColor":"#f3f5fa","primaryBorderColor":"#0b1f4b","primaryTextColor":"#0b1f4b","lineColor":"#4a5878","fontFamily":"Red Hat Text, sans-serif"}}}%%
+classDiagram
+  direction LR
+  class TeamRepository {
+    <<interface>>
+    +load(teamId) ResultAsync~LoadedTeam~
+    +save(teamId, team, expectedRevision) ResultAsync~Revision~
+  }
+  class KurrentTeamRepository {
+    -client: KurrentDBClient
+  }
+  class InMemoryTeamRepository {
+    <<Test>>
+  }
+  class Team {
+    <<aggregate>>
+  }
+  class FileStore {
+    <<interface>>
+    +read(path) ResultAsync~Buffer?~
+    +write(path, data) ResultAsync
+    +exists(path) ResultAsync~boolean~
+    +remove(path) ResultAsync
+  }
+  class NodeFileStore {
+    -baseDir: string
+    -resolve(path) string
+  }
+  class PlayerFiles {
+    +readProfile() writeProfile()
+    +readPhoto() writePhoto() removePhoto()
+  }
+  class TeamFiles {
+    +readCrest() writeCrest()
+    +readCoaches() writeCoaches()
+    +removeTeam()
+  }
+  class AppointmentFiles {
+    +readNotes() writeNotes()
+    +readComment() writeComment()
+    +removePlayerComments()
+  }
+  class TrainerSettingsFiles {
+    +read(trainerId) write()
+  }
+  class SubscribeToTeamEvents {
+    <<function>>
+    kurrentTeamEvents(client)
+    (from, handlers) TeamEventSubscription
+  }
+  class Projection {
+    -ready: boolean
+    -position: GlobalPosition
+    -waiters: Map~TeamId, Waiter[]~
+    +handle(TeamEventRecord)
+    +markCaughtUp()
+    +waitForRevision(teamId, revision) Promise~boolean~
+  }
+  class ReadModels {
+    -teams: Map~TeamId, TeamReadModel~
+    -revisions: Map~TeamId, Revision~
+    +apply(RecordedEvent)
+    +revision(teamId)
+    +activeTeams() activeTeam()
+    +hasActiveTeamNamed()
+    +teamIdsOf() playersWithoutTeam()
+  }
+  class TeamReadModel {
+    -name, season, tier
+    -squad, appointments
+    +apply(TeamEvent, recordedAt)
+    +summary() squad()
+    +appointments() appointmentDetail()
+  }
+  class readModelsPlugin {
+    <<Fastify-Plugin>>
+    decorate readModels, projection
+    onReady: subscribe
+    onRequest: 503 NotReady
+  }
+  TeamRepository <|.. KurrentTeamRepository
+  TeamRepository <|.. InMemoryTeamRepository
+  TeamRepository ..> Team : load / save
+  FileStore <|.. NodeFileStore
+  PlayerFiles o-- FileStore
+  TeamFiles o-- FileStore
+  AppointmentFiles o-- FileStore
+  TrainerSettingsFiles o-- FileStore
+  readModelsPlugin --> SubscribeToTeamEvents : startet
+  readModelsPlugin --> Projection
+  SubscribeToTeamEvents ..> Projection : onEvent / onCaughtUp
+  Projection --> ReadModels : apply
+  ReadModels "1" *-- "0..*" TeamReadModel

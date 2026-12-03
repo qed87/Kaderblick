@@ -84,7 +84,7 @@ Die App gliedert sich in fünf Reiter: `Kader`, `Termine`, `Auswertungen`, `Team
 | Kader übernehmen | Spieler eines anderen Teams lassen sich gesammelt übernehmen, mit Rückennummer und Position, ohne Bewertungen. Das Profil wird über die `playerId` geteilt, nicht kopiert. |
 | Termine ohne Uhrzeit | Termine (Spieltage und Trainings) haben nur ein Datum. |
 | Speichern je Feld | Bestehende Daten (Team, Kaderspieler, Termin, Bewertung, Einstellungen) werden ohne Speichern-Button bearbeitet: Jede Änderung eines Feldes wird sofort einzeln an das Backend geschickt und gespeichert. Auswahlfelder, Zahlen, Sterne und Schalter speichern bei der Änderung, Textfelder beim Verlassen des Feldes, Bilder nach dem Zuschneiden. Ungültige Eingaben werden nicht geschickt, der Fehler steht am Feld. Jedes Feld zeigt, ob es gerade gespeichert wird, gespeichert ist oder ein Fehler auftrat. Entspricht der Wert dem aktuellen Stand, entsteht kein Event (Regel 12 in [5.2](#52-invarianten-und-regeln)). Nur das Anlegen (Team, Spieler, Spieltag, Training) hat einen Speichern-Button, weil die Pflichtfelder zusammen erfasst werden. |
-| Bearbeitungskonflikt | Das Frontend schickt mit jedem Feld auch den Wert, den es zuletzt für dieses Feld geladen bzw. gespeichert hat. Weicht der aktuelle Wert im Backend davon ab, hat ein anderer Trainer das Feld inzwischen geändert: Der Service lehnt mit `409 EditConflict` ab und speichert nichts. Die Antwort enthält den aktuellen Wert; das Frontend zeigt ihn im Feld an mit dem Hinweis, dass ein anderer Trainer ihn geändert hat, und der Trainer kann seine Eingabe wiederholen. Änderungen an anderen Feldern lösen keinen Konflikt aus. Bilder sind ausgenommen. |
+| Bearbeitungskonflikt | Das Frontend schickt mit jedem Feld auch den Wert, den es zuletzt für dieses Feld geladen bzw. gespeichert hat. Weicht der aktuelle Wert im Backend davon ab, hat ein anderer Trainer das Feld inzwischen geändert: Das Team lehnt mit `409 EditConflict` ab und speichert nichts; bei Feldern, die als Datei vorliegen (Trainerangabe, Notiz, Kommentar), vergleicht der Service mit der Datei. Steht im Feld bereits der neue Wert, ist das kein Konflikt. Die Antwort enthält den aktuellen Wert; das Frontend zeigt ihn im Feld an mit dem Hinweis, dass ein anderer Trainer ihn geändert hat, und der Trainer kann seine Eingabe wiederholen. Änderungen an anderen Feldern lösen keinen Konflikt aus. Bilder sind ausgenommen. |
 | Keine Trainingsserien | Trainings werden einzeln angelegt; „Wie letztes Training“ übernimmt Dauer, Thema und Schwerpunkte als Vorschlag. |
 | Eigene Betriebsumgebung | Kaderblick läuft in einer eigenen Docker-Compose-Umgebung mit eigener KurrentDB, getrennt von anderen Anwendungen auf dem Server. Nur der Reverse Proxy SWAG wird gemeinsam genutzt. Adresse: `kaderblick.raspo1926.info` (siehe [8.1.1](#811-bereitstellung)). |
 | REST-API nutzt Services | Der Controller oder Callback einer REST-API Methode soll niemals das TeamRepository direkt nutzen, sondern über Service-Klassen erfolgen, die die Verarbeitung von Anfragen orchestrieren. |
@@ -351,7 +351,7 @@ Verhalten in beiden Dialogen:
 Je Anfrage wird genau ein Wert eines Spielers gespeichert, im Dialog oder als Einsatz bzw. Anwesenheit aus der Spielerliste:
 
 1. Die Route prüft den Wert und den mitgeschickten zuletzt geladenen Wert mit Zod.
-2. Der Service lädt das Team und prüft auf einen Bearbeitungskonflikt: Weicht der aktuelle Wert vom mitgeschickten ab, lehnt er mit `409 EditConflict` ab und liefert den aktuellen Wert. Beim Kommentar wird mit dem Text der Datei verglichen.
+2. Der Service lädt das Team. Beim Kommentar prüft er den Bearbeitungskonflikt selbst und vergleicht mit dem Text der Datei; alle anderen Werte prüft die Geschäftsmethode (siehe 5.3.9).
 3. Beim Kommentar schreibt der Service danach die Kommentardatei. Ein geleerter Kommentar gilt als Entfernen; die Datei wird erst nach dem Event gelöscht.
 4. Der Service ruft die passende Geschäftsmethode auf und speichert das Event. Geleerte Noten werden über die `withdraw…`-Methoden zurückgenommen, abgeschaltete Karten über `withdrawCard`.
 5. Antwort: `200` mit der aktualisierten Bewertung.
@@ -940,6 +940,8 @@ Nur für Trainings. Alle Methoden erhalten `trainingId` und `playerId`; die Even
 
 Geschäftsmethoden liefern im `Err`-Fall einen der folgenden Fehler. Die Routen bilden sie auf HTTP-Statuscodes ab.
 
+Methoden, die ein bestehendes Feld ändern, nehmen zusätzlich `previous`, den zuletzt gesehenen Wert. Geprüft wird in dieser Reihenfolge: Team gelöscht, Termin unbekannt, Spieler nicht im Kader, Bearbeitungskonflikt, danach die übrigen Regeln (Spieler inaktiv, kein Einsatz, ungültiger Wert). Ohne `previous` (Anlegen, „Alle Startelf“, „Alle anwesend“, Import) wird nicht verglichen.
+
 | Fehler (`type`) | Bedeutung | HTTP |
 |---|---|---|
 | `TeamDeleted` | Das Team ist gelöscht. | `404` |
@@ -953,8 +955,9 @@ Geschäftsmethoden liefern im `Err`-Fall einen der folgenden Fehler. Die Routen 
 | `NotParticipating` | Leistungswert ohne Einsatz bzw. Anwesenheit. | `422` |
 | `InvalidValue` | Wert außerhalb des erlaubten Bereichs. | `422` |
 | `CardAlreadyShown` / `CardNotShown` | Karte wurde bereits gezeigt bzw. nicht gezeigt. | `422` |
+| `EditConflict` | Ein anderer Trainer hat das Feld geändert, seit der Trainer es zuletzt gesehen hat (`previous`); enthält das Feld und `currentValue`. | `409` |
 
-Dazu kommen die Fehler aus Repository und Service: `TeamNotFound` (`404`), `ConcurrencyConflict` (`409`), `EditConflict` (`409`, das Feld wurde inzwischen von einem anderen Trainer geändert), `DuplicateTeam` (`409`) und `LastTeam` (`422`).
+Dazu kommen die Fehler aus Repository und Service: `TeamNotFound` (`404`), `ConcurrencyConflict` (`409`), `EditConflict` (`409`, bei Feldern aus Dateien), `DuplicateTeam` (`409`) und `LastTeam` (`422`).
 
 ### 5.4 Personenbezogene Daten (DSGVO)
 
@@ -1378,7 +1381,7 @@ Aufbau der Trainer-Konfiguration (siehe [Begriffe](#2-begriffe)). Die Schlüssel
 {
     "Trainer": {
         "max.muster@web.de": {
-            "Zugangsschlüssel": "643fea7f776e4cd182d895c7717b9eb19aa96d18eebd2af0e1cef06828569c0f",
+            "AccessKey": "643fea7f776e4cd182d895c7717b9eb19aa96d18eebd2af0e1cef06828569c0f",
             "Name": "Max Muster"
         }
     }

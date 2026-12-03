@@ -100,14 +100,18 @@ Ergänzend zu `CLAUDE.md` und `.claude/rules/`:
 - `GET /api/v1/health` mit `200` bzw. `503`; fachliche Routen antworten bis zur Bereitschaft mit `503`
 - **Review-Fokus:** Verhalten bei Verbindungsabbruch, keine personenbezogenen Daten in Logs
 
-### Schritt 8 – Service-Grundlage, Anmeldung und Einstellungen
+### Schritt 8a – Schreibablauf und Bearbeitungskonflikt
 
+- Bearbeitungskonflikt als Invariante im Team-Aggregate: Änderungsmethoden nehmen `previous` und lehnen mit `EditConflict` und `currentValue` ab (6.1.3); Felder aus Dateien vergleicht der Service mit der Datei
 - Gemeinsamer Ablauf für Schreibvorgänge: laden, Geschäftsmethode, speichern, einmal wiederholen bei Konflikt, auf Projektion warten, `ETag` und `X-Projection-Pending` setzen
-- Prüfung `previous` je Feld mit `409 EditConflict` und `currentValue` (6.1.3)
 - `ETag` und `304` für lesende Team-Endpunkte (6.1.4)
+- **Review-Fokus:** wiederverwendbarer Schreibablauf, Reihenfolge der Prüfungen
+
+### Schritt 8b – Anmeldung und Einstellungen
+
 - `POST`/`DELETE /session` mit Rate-Limit, Auth-Hook mit Prüfung der Trainer-Konfiguration, `GET /me`
 - `GET`/`PATCH /me/settings` einschließlich Wahl des nächsten aktiven Teams (4.1.2)
-- **Review-Fokus:** Sicherheit der Anmeldung, wiederverwendbarer Schreibablauf
+- **Review-Fokus:** Sicherheit der Anmeldung
 
 ### Schritt 9 – Teams
 

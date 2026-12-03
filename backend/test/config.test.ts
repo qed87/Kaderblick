@@ -18,7 +18,7 @@ const KEY_B = 'b'.repeat(32);
 function trainersJson(trainers: Record<string, { key: string; name: string }>): string {
   return JSON.stringify({
     Trainer: Object.fromEntries(
-      Object.entries(trainers).map(([id, t]) => [id, { Zugangsschlüssel: t.key, Name: t.name }]),
+      Object.entries(trainers).map(([id, t]) => [id, { AccessKey: t.key, Name: t.name }]),
     ),
   });
 }
