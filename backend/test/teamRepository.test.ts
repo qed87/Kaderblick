@@ -9,8 +9,8 @@ describeTeamRepository('InMemoryTeamRepository', async () => {
     tombstone: async (teamId) => {
       repository.tombstone(teamId);
     },
-    appendRaw: async (teamId, type, data) => {
-      repository.appendRaw(teamId, type, data);
+    appendRaw: async (teamId, type, data, metadata) => {
+      repository.appendRaw(teamId, type, data, metadata);
     },
   };
 });

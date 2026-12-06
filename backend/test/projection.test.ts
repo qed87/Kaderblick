@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
-import type { TeamEvent } from '../src/domain/events.ts';
+import { type TeamEvent, teamEventMetadata } from '../src/domain/events.ts';
 import { Projection, type ProjectionLog, type TeamEventRecord } from '../src/projections/projection.ts';
 import { ReadModels } from '../src/projections/readModels.ts';
 
@@ -17,12 +17,18 @@ function capture(level: LogEntry['level']) {
   };
 }
 
-function record(streamId: string, revision: bigint, event: { type: string; data: unknown }): TeamEventRecord {
+function record(
+  streamId: string,
+  revision: bigint,
+  event: { type: string; data: unknown },
+  metadata: unknown = teamEventMetadata,
+): TeamEventRecord {
   commit += 1n;
   return {
     streamId,
     type: event.type,
     data: event.data,
+    metadata,
     revision,
     recordedAt: new Date('2026-09-07T10:00:00Z'),
     position: { commit, prepare: commit },
@@ -69,6 +75,17 @@ describe('Projection', () => {
       ],
     );
     assert.doesNotMatch(JSON.stringify(logs), /Max Muster|42/);
+  });
+
+  it('überspringt ein Event mit unbekannter Version', () => {
+    projection.handle(record('team-7', 0n, created(7)));
+    projection.handle(record('team-7', 1n, renamed('U19 II'), { version: 2 }));
+
+    assert.equal(readModels.teamSummary(7)?.name, 'U19');
+    assert.deepEqual(
+      logs.filter((entry) => entry.level === 'error').map((entry) => entry.context),
+      [{ streamId: 'team-7', revision: '1', eventType: 'TeamRenamed' }],
+    );
   });
 
   it('überspringt Streams, die nur dem Präfix nach Team-Streams sind', () => {

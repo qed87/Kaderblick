@@ -2,7 +2,9 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import app from '../../src/app.ts';
 import type { Config } from '../../src/config.ts';
 import configPlugin from '../../src/plugins/config.ts';
+import type { FileStore } from '../../src/repositories/fileStore.ts';
 import type { SubscribeToTeamEvents } from '../../src/repositories/kurrentTeamEvents.ts';
+import { InMemoryFileStore } from './inMemoryFileStore.ts';
 
 export const TEST_VERSION = '1.2.3-test';
 
@@ -25,14 +27,22 @@ export const noTeamEvents: SubscribeToTeamEvents = (_from, handlers) => {
   return { stop: async () => {} };
 };
 
-/** Baut die App wie server.ts, aber ohne Port und mit Testkonfiguration. */
-export async function buildTestApp(
-  overrides: Partial<Config> = {},
-  subscribeToTeamEvents: SubscribeToTeamEvents = noTeamEvents,
-): Promise<FastifyInstance> {
+export type TestAppOptions = {
+  /** Abweichungen von `testConfig`. */
+  config?: Partial<Config>;
+  subscribeToTeamEvents?: SubscribeToTeamEvents;
+  fileStore?: FileStore;
+};
+
+/** Baut die App wie server.ts, aber ohne Port, mit Testkonfiguration und Dateien im Speicher. */
+export async function buildTestApp(options: TestAppOptions = {}): Promise<FastifyInstance> {
   const fastify = Fastify({ logger: false });
-  await fastify.register(configPlugin, { config: { ...testConfig, ...overrides } });
-  await fastify.register(app, { version: TEST_VERSION, subscribeToTeamEvents });
+  await fastify.register(configPlugin, { config: { ...testConfig, ...options.config } });
+  await fastify.register(app, {
+    version: TEST_VERSION,
+    subscribeToTeamEvents: options.subscribeToTeamEvents ?? noTeamEvents,
+    fileStore: options.fileStore ?? new InMemoryFileStore(),
+  });
   await fastify.ready();
   return fastify;
 }

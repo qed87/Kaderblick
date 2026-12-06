@@ -1,4 +1,5 @@
 import { ANY, jsonEvent, KurrentDBClient } from '@kurrent/kurrentdb-client';
+import { teamEventMetadata } from '../../src/domain/events.ts';
 import { KurrentTeamRepository } from '../../src/repositories/kurrentTeamRepository.ts';
 import { teamStreamName } from '../../src/repositories/teamRepository.ts';
 import { describeTeamRepository } from '../helpers/teamRepositoryContract.ts';
@@ -14,10 +15,13 @@ describeTeamRepository('KurrentTeamRepository', async () => {
     tombstone: async (teamId) => {
       await client.tombstoneStream(teamStreamName(teamId));
     },
-    appendRaw: async (teamId, type, data) => {
-      await client.appendToStream(teamStreamName(teamId), jsonEvent({ type, data: data as Record<string, unknown> }), {
-        streamState: ANY,
+    appendRaw: async (teamId, type, data, metadata = teamEventMetadata) => {
+      const event = jsonEvent({
+        type,
+        data: data as Record<string, unknown>,
+        metadata: metadata as Record<string, unknown>,
       });
+      await client.appendToStream(teamStreamName(teamId), event, { streamState: ANY });
     },
     close: () => client.dispose(),
   };

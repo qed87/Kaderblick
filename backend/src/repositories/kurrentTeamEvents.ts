@@ -33,6 +33,7 @@ export function kurrentTeamEvents(client: KurrentDBClient): SubscribeToTeamEvent
         streamId: event.streamId,
         type: event.type,
         data: event.data,
+        metadata: event.metadata,
         revision: event.revision,
         recordedAt: event.created,
         position: event.position,

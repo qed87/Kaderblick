@@ -1,13 +1,21 @@
+import rateLimit from '@fastify/rate-limit';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
 import type { FastifyInstance } from 'fastify';
 import fp from 'fastify-plugin';
 import { jsonSchemaTransform, serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
+import authentication from './plugins/authentication.ts';
 import errorHandler from './plugins/errorHandler.ts';
 import kurrentDb from './plugins/kurrentDb.ts';
 import readModels from './plugins/readModels.ts';
+import { type FileStore, NodeFileStore } from './repositories/fileStore.ts';
 import type { SubscribeToTeamEvents } from './repositories/kurrentTeamEvents.ts';
+import { TrainerSettingsFiles } from './repositories/trainerSettings.ts';
+import sessionRoutes from './routes/session.ts';
+import settingsRoutes from './routes/settings.ts';
 import systemRoutes from './routes/system.ts';
+import { SettingsService } from './services/settingsService.ts';
+import { TrainerDirectory } from './services/trainerDirectory.ts';
 
 const API_PREFIX = '/api/v1';
 
@@ -15,6 +23,8 @@ export type AppOptions = {
   version: string;
   /** Quelle der Team-Events für die Read-Models; ohne Angabe KurrentDB. Tests setzen eine eigene ein. */
   subscribeToTeamEvents?: SubscribeToTeamEvents;
+  /** Ablage der Dateien; ohne Angabe das Dateisystem unter `DATA_DIR`. Tests setzen eine eigene ein. */
+  fileStore?: FileStore;
 };
 
 async function app(fastify: FastifyInstance, opts: AppOptions) {
@@ -22,23 +32,39 @@ async function app(fastify: FastifyInstance, opts: AppOptions) {
   fastify.setSerializerCompiler(serializerCompiler);
 
   await fastify.register(errorHandler);
-  await fastify.register(kurrentDb);
-  await fastify.register(readModels, { subscribe: opts.subscribeToTeamEvents });
 
-  // Keine Antwort landet im Browser-Cache (Spezifikation 6.1.4).
+  // Keine Antwort landet im Browser-Cache (Spezifikation 6.1.4), auch keine abgelehnte.
   fastify.addHook('onRequest', async (_request, reply) => {
     reply.header('cache-control', 'no-store');
   });
+
+  await fastify.register(kurrentDb);
+  await fastify.register(readModels, { subscribe: opts.subscribeToTeamEvents });
+
+  const trainers = new TrainerDirectory(fastify.config.trainers);
+  const fileStore = opts.fileStore ?? new NodeFileStore(fastify.config.dataDir);
+  const settings = new SettingsService(new TrainerSettingsFiles(fileStore), fastify.readModels);
+
+  await fastify.register(rateLimit, { global: false });
+  await fastify.register(authentication, { sessionKey: fastify.config.sessionKey, trainers });
 
   if (fastify.config.nodeEnv === 'development') {
     await fastify.register(swagger, {
       openapi: { info: { title: 'Kaderblick API', version: opts.version } },
       transform: jsonSchemaTransform,
     });
-    await fastify.register(swaggerUi, { routePrefix: `${API_PREFIX}/docs` });
+    // Die Dokumentation gibt es nur in der Entwicklung, dort ohne Anmeldung.
+    await fastify.register(async (docs) => {
+      docs.addHook('onRoute', (route) => {
+        route.config = { ...route.config, public: true };
+      });
+      await docs.register(swaggerUi, { routePrefix: `${API_PREFIX}/docs` });
+    });
   }
 
   await fastify.register(systemRoutes, { prefix: API_PREFIX, version: opts.version });
+  await fastify.register(sessionRoutes, { prefix: API_PREFIX, trainers });
+  await fastify.register(settingsRoutes, { prefix: API_PREFIX, settings });
 }
 
 export default fp(app, { name: 'kaderblick-app', dependencies: ['kaderblick-config'] });

@@ -9,7 +9,7 @@ const systemRoutes: FastifyPluginAsyncZod<SystemRoutesOptions> = async (fastify,
   fastify.get(
     '/version',
     {
-      config: { beforeReady: true },
+      config: { beforeReady: true, public: true },
       schema: {
         summary: 'Version des Backends (ohne Anmeldung)',
         response: { 200: z.object({ version: z.string() }) },
@@ -21,7 +21,7 @@ const systemRoutes: FastifyPluginAsyncZod<SystemRoutesOptions> = async (fastify,
   fastify.get(
     '/health',
     {
-      config: { beforeReady: true },
+      config: { beforeReady: true, public: true },
       schema: {
         summary: 'Bereitschaft: 503, solange die Read-Models aufgebaut werden (ohne Anmeldung)',
         response: { 200: z.object({ status: z.literal('ready') }), 503: problemDetailsSchema },

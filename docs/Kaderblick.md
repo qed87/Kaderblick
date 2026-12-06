@@ -776,7 +776,10 @@ Rating (abstrakt)               grade, fairness, attributes, hasComment, counts(
 | Inhalt | Alle Events aus [5.3](#53-geschäftsmethoden-und-events) eines Teams, beginnend mit `TeamCreated` |
 | Event-Typ | Name des Events, z. B. `PerformanceGraded` |
 | Event-Daten | JSON-Payload laut Zod-Schema des Events; beim Lesen wird jedes Event damit geprüft |
+| Event-Metadaten | `{ "version": 1 }`: Version des Event-Schemas, nicht im Payload; ein Event ohne bekannte Version gilt beim Lesen als ungültig |
 | Weitere Streams | Keine |
+
+**Versionierung:** Alle Event-Typen sind in Version 1. Neue optionale Felder liest das Schema tolerant, ohne neue Version. Erst eine inkompatible Änderung bekommt eine neue Version; ältere Events werden beim Lesen in die neue Form umgewandelt (Upcasting), sodass Aggregate und Read-Models nur die aktuelle Form kennen.
 
 Der Stream ist durch die Saison begrenzt: Ein Team gehört zu genau einer Saison, für die nächste Saison wird ein neues Team angelegt. Grob geschätzt entstehen pro Saison einige zehntausend Events (z. B. 30 Spieltage und 80 Trainings mit je 20 Spielern und mehreren Werten pro Bewertung). Das Laden eines Teams bleibt damit ohne Snapshots schnell genug. Snapshots werden erst eingeführt, wenn Messungen das erfordern.
 
@@ -1161,9 +1164,10 @@ Das Backend bietet eine REST-API für das Frontend. Frontend und Backend laufen 
 
 #### 6.1.2 Authentifizierung
 
-- Alle Endpunkte außer Anmeldung, Health und Version setzen eine gültige Sitzung voraus (Session-Cookie, siehe [4.1](#41-ersteinrichtung-und-anmeldung)). Ohne gültige Sitzung: `401 Unauthenticated`.
+- Alle Endpunkte außer Anmelden, Abmelden, Health und Version setzen eine gültige Sitzung voraus (Session-Cookie, siehe [4.1](#41-ersteinrichtung-und-anmeldung)). Ohne gültige Sitzung: `401 Unauthenticated`. Unbekannte Endpunkte antworten auch ohne Sitzung mit `404 NotFound`; die API-Dokumentation (nur in der Entwicklung) ist ohne Anmeldung erreichbar.
+- Das Session-Cookie enthält nur die `trainerId`, gilt nur für `/api` und ist `HttpOnly`, `Secure` und `SameSite=Strict`.
 - Bei jeder Anfrage prüft das Backend, ob die `trainerId` der Sitzung noch in der Trainer-Konfiguration steht.
-- Die Anmeldung ist durch `@fastify/rate-limit` geschützt (5 Fehlversuche pro IP in 15 Minuten, dann `429`).
+- Die Anmeldung ist durch `@fastify/rate-limit` geschützt (5 Fehlversuche pro IP in 15 Minuten, dann `429`). Jeder Versuch belegt zunächst einen Platz, eine erfolgreiche Anmeldung gibt ihn zurück; so zählen nur Fehlversuche, und auch gleichzeitige Versuche umgehen das Limit nicht.
 - Schutz vor Cross-Site-Requests bietet das Cookie-Attribut `SameSite=Strict`. CORS ist nicht freigegeben.
 
 #### 6.1.3 Einzelfeld-Änderungen
@@ -1239,7 +1243,7 @@ Fehlerantworten enthalten nie personenbezogene Daten, Stacktraces oder interne D
 | `413` | Bild größer als 5 MB |
 | `415` | Bild ist kein JPEG |
 | `422` | Fachlich unzulässig (`InvalidName`, `InvalidSeason`, `PlayerInactive`, `NotParticipating`, `InvalidValue`, `CardAlreadyShown`, `CardNotShown`, `LastTeam`) |
-| `429` | Zu viele Anmeldeversuche |
+| `429` | `TooManyRequests`: zu viele fehlgeschlagene Anmeldungen |
 | `503` | Backend noch nicht bereit (Read-Models werden aufgebaut) |
 | `500` | Unerwarteter Fehler; wird protokolliert (nur mit IDs) |
 
