@@ -51,6 +51,11 @@ export class ReadModels {
       .sort(byNewestSeasonThenName);
   }
 
+  /** Höchste bekannte Team-Nummer, auch gelöschter Teams; `0` ohne Teams (5.1.3). */
+  lastTeamId(): number {
+    return Math.max(0, ...this.#teams.keys());
+  }
+
   /** Ob ein anderes nicht gelöschtes Team denselben Namen in derselben Saison hat. */
   hasActiveTeamNamed(name: string, season: string, exceptTeamId?: TeamId): boolean {
     return this.activeTeams().some(

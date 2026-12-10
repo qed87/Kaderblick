@@ -1,4 +1,3 @@
-@wip
 Feature: Managing teams
   Trainers see all teams that have not been deleted, create new teams, change a
   team field by field and delete teams. A team is numbered by the backend. Name

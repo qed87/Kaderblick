@@ -1,35 +1,14 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { errAsync, type ResultAsync } from 'neverthrow';
 import { ReadModels } from '../src/projections/readModels.ts';
-import type { FilePath, FileStoreError } from '../src/repositories/fileStore.ts';
 import { DEFAULT_SETTINGS, TrainerSettingsFiles } from '../src/repositories/trainerSettings.ts';
 import { SettingsService } from '../src/services/settingsService.ts';
 import { SESSION_COOKIE } from '../src/plugins/authentication.ts';
 import { buildTestApp, testConfig } from './helpers/app.ts';
+import { FailingFileStore } from './helpers/failingFileStore.ts';
 import { InMemoryFileStore } from './helpers/inMemoryFileStore.ts';
 
 const TRAINER = 'max.muster@example.org';
-
-/** Ablage, bei der Lesen oder Schreiben fehlschlägt, z. B. weil die Platte voll ist. */
-class FailingFileStore extends InMemoryFileStore {
-  readonly failing: 'read' | 'write';
-
-  constructor(failing: 'read' | 'write') {
-    super();
-    this.failing = failing;
-  }
-
-  override read(path: FilePath): ResultAsync<Buffer | null, FileStoreError> {
-    return this.failing === 'read' ? errAsync({ type: 'FileStoreError', operation: 'read', code: 'EIO' }) : super.read(path);
-  }
-
-  override write(path: FilePath, data: Uint8Array | string): ResultAsync<void, FileStoreError> {
-    return this.failing === 'write'
-      ? errAsync({ type: 'FileStoreError', operation: 'write', code: 'ENOSPC' })
-      : super.write(path, data);
-  }
-}
 
 function teams(...entries: { teamId: number; name: string; season: string; deleted?: boolean }[]): ReadModels {
   const readModels = new ReadModels();
@@ -91,6 +70,22 @@ describe('SettingsService.change', () => {
       assert.equal(result._unsafeUnwrapErr().type, 'FileStoreError');
     });
   }
+});
+
+describe('SettingsService.activate', () => {
+  it('macht ein Team aktiv, das die Team-Übersicht noch nicht kennt, und behält die übrigen Werte', async () => {
+    const files = new TrainerSettingsFiles(new InMemoryFileStore());
+    (await files.write(TRAINER, { activeTeamId: 1, trainingDuration: 60, theme: 'dark' }))._unsafeUnwrap();
+
+    (await new SettingsService(files, teams()).activate(TRAINER, 5))._unsafeUnwrap();
+
+    assert.deepEqual((await files.read(TRAINER))._unsafeUnwrap(), { activeTeamId: 5, trainingDuration: 60, theme: 'dark' });
+  });
+
+  it('meldet einen Fehler beim Schreiben', async () => {
+    const service = new SettingsService(new TrainerSettingsFiles(new FailingFileStore('write')), teams());
+    assert.equal((await service.activate(TRAINER, 5))._unsafeUnwrapErr().type, 'FileStoreError');
+  });
 });
 
 describe('Einstellungen über die API', () => {

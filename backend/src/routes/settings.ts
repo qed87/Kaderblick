@@ -14,10 +14,8 @@ const settingsChangeSchema = z.discriminatedUnion('field', [
 ]);
 
 function sendSettingsError(request: FastifyRequest, reply: FastifyReply, error: SettingsError): FastifyReply {
-  if (error.type !== 'FileStoreError') {
-    const problem = teamProblem(error);
-    if (problem) return sendProblem(reply, problem);
-  }
+  const problem = teamProblem(error);
+  if (problem) return sendProblem(reply, problem);
   request.log.error({ error }, 'Fehler beim Zugriff auf die Einstellungen');
   return sendProblem(reply, { ...INTERNAL_ERROR, status: 500, detail: 'Die Anfrage konnte nicht verarbeitet werden.' });
 }
