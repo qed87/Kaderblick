@@ -1,5 +1,5 @@
 import { errAsync, okAsync, type ResultAsync } from 'neverthrow';
-import { teamEventMetadata } from '../../src/domain/events.ts';
+import { type TeamEvent, teamEventMetadata } from '../../src/domain/events.ts';
 import type { Team } from '../../src/domain/team.ts';
 import {
   type LoadedTeam,
@@ -14,6 +14,9 @@ import type { TeamId } from '../../src/schemas/ids.ts';
 
 const TOMBSTONED = Symbol('tombstoned');
 
+/** Wird für jedes gespeicherte Event aufgerufen, z. B. um Read-Models wie über die Subscription zu speisen. */
+export type OnSaved = (teamId: TeamId, event: TeamEvent, revision: Revision) => void;
+
 function asJson(value: unknown): unknown {
   return value === undefined ? undefined : (JSON.parse(JSON.stringify(value)) as unknown);
 }
@@ -25,6 +28,11 @@ function asJson(value: unknown): unknown {
  */
 export class InMemoryTeamRepository implements TeamRepository {
   readonly #streams = new Map<string, StoredEvent[] | typeof TOMBSTONED>();
+  readonly #onSaved: OnSaved | undefined;
+
+  constructor(onSaved?: OnSaved) {
+    this.#onSaved = onSaved;
+  }
 
   load(teamId: TeamId): ResultAsync<LoadedTeam, TeamRepositoryError> {
     const stream = this.#streams.get(teamStreamName(teamId));
@@ -46,6 +54,8 @@ export class InMemoryTeamRepository implements TeamRepository {
     const stored = [...(stream ?? [])];
     for (const event of events) this.#append(stored, event.type, event.data, teamEventMetadata);
     this.#streams.set(name, stored);
+    const first = stored.length - events.length;
+    events.forEach((event, index) => this.#onSaved?.(teamId, event, BigInt(first + index)));
     return okAsync(BigInt(stored.length - 1));
   }
 

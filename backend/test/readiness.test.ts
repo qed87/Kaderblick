@@ -52,7 +52,8 @@ describe('Bereitschaft', () => {
     const ready = await fastify.inject({ method: 'GET', url: '/api/v1/health' });
     assert.equal(ready.statusCode, 200);
     assert.deepEqual(ready.json(), { status: 'ready' });
-    assert.equal((await fastify.inject({ method: 'GET', url: '/api/v1/teams' })).statusCode, 404);
+    // Danach antwortet die Route selbst: ohne Sitzung mit 401.
+    assert.equal((await fastify.inject({ method: 'GET', url: '/api/v1/teams' })).statusCode, 401);
   });
 
   it('setzt nach einem Abbruch an der zuletzt verarbeiteten Position fort und bleibt bereit', async (t) => {

@@ -5,7 +5,7 @@ import type { Revision } from '../../src/repositories/teamRepository.ts';
 import type { TeamId } from '../../src/schemas/ids.ts';
 
 /**
- * Team-Events eines API-Szenarios anstelle von KurrentDB. Die App bekommt beim Start alle bisher
+ * Team-Events eines API-Szenarios bzw. Routentests anstelle von KurrentDB. Die App bekommt beim Start alle bisher
  * gespeicherten Events, danach jedes neue sofort, wie über die Subscription.
  */
 export class ScenarioTeamEvents {

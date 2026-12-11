@@ -4,7 +4,9 @@ import type { Config } from '../../src/config.ts';
 import configPlugin from '../../src/plugins/config.ts';
 import type { FileStore } from '../../src/repositories/fileStore.ts';
 import type { SubscribeToTeamEvents } from '../../src/repositories/kurrentTeamEvents.ts';
+import type { TeamRepository } from '../../src/repositories/teamRepository.ts';
 import { InMemoryFileStore } from './inMemoryFileStore.ts';
+import { InMemoryTeamRepository } from './inMemoryTeamRepository.ts';
 
 export const TEST_VERSION = '1.2.3-test';
 
@@ -31,16 +33,18 @@ export type TestAppOptions = {
   /** Abweichungen von `testConfig`. */
   config?: Partial<Config>;
   subscribeToTeamEvents?: SubscribeToTeamEvents;
+  teamRepository?: TeamRepository;
   fileStore?: FileStore;
 };
 
-/** Baut die App wie server.ts, aber ohne Port, mit Testkonfiguration und Dateien im Speicher. */
+/** Baut die App wie server.ts, aber ohne Port, mit Testkonfiguration, Teams und Dateien im Speicher. */
 export async function buildTestApp(options: TestAppOptions = {}): Promise<FastifyInstance> {
   const fastify = Fastify({ logger: false });
   await fastify.register(configPlugin, { config: { ...testConfig, ...options.config } });
   await fastify.register(app, {
     version: TEST_VERSION,
     subscribeToTeamEvents: options.subscribeToTeamEvents ?? noTeamEvents,
+    teamRepository: options.teamRepository ?? new InMemoryTeamRepository(),
     fileStore: options.fileStore ?? new InMemoryFileStore(),
   });
   await fastify.ready();

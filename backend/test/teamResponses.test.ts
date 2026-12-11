@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import Fastify, { type FastifyInstance } from 'fastify';
 import errorHandler from '../src/plugins/errorHandler.ts';
-import { replyNotModified, sendTeamError, setWritten, teamProblem } from '../src/routes/teamResponses.ts';
+import { replyNotModified, revisionTag, sendTeamError, setWritten, teamProblem } from '../src/routes/teamResponses.ts';
 import type { TeamWriteError } from '../src/services/teamService.ts';
 
 describe('ETag und 304 für lesende Team-Endpunkte', () => {
@@ -11,7 +11,7 @@ describe('ETag und 304 für lesende Team-Endpunkte', () => {
   before(async () => {
     fastify = Fastify({ logger: false });
     fastify.get('/team', (request, reply) => {
-      if (replyNotModified(request, reply, 42n)) return reply;
+      if (replyNotModified(request, reply, revisionTag(42n))) return reply;
       return { name: 'U19' };
     });
     await fastify.ready();

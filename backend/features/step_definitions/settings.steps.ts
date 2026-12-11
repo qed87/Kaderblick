@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { type DataTable, Given, Then, When } from '@cucumber/cucumber';
 import { type TrainerSettings, TrainerSettingsFiles } from '../../src/repositories/trainerSettings.ts';
-import { teamEventSchema } from '../../src/domain/events.ts';
 import type { KaderblickWorld } from '../support/world.ts';
 
 function settingsFiles(world: KaderblickWorld): TrainerSettingsFiles {
@@ -25,20 +24,6 @@ function settingsFrom(table: DataTable): TrainerSettings {
 async function storedSettings(world: KaderblickWorld, trainerId: string): Promise<TrainerSettings> {
   return (await settingsFiles(world).read(trainerId))._unsafeUnwrap();
 }
-
-Given('the teams:', function (this: KaderblickWorld, table: DataTable) {
-  for (const row of table.hashes()) {
-    const teamId = Number(row.teamId);
-    this.teamEvents.record(
-      teamId,
-      teamEventSchema.parse({ type: 'TeamCreated', data: { teamId, name: row.name, season: row.season, tier: null } }),
-    );
-  }
-});
-
-Given('team {int} has been deleted', function (this: KaderblickWorld, teamId: number) {
-  this.teamEvents.record(teamId, teamEventSchema.parse({ type: 'TeamDeleted', data: {} }));
-});
 
 Given(
   'the stored settings of {string} are:',

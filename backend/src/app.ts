@@ -10,11 +10,16 @@ import kurrentDb from './plugins/kurrentDb.ts';
 import readModels from './plugins/readModels.ts';
 import { type FileStore, NodeFileStore } from './repositories/fileStore.ts';
 import type { SubscribeToTeamEvents } from './repositories/kurrentTeamEvents.ts';
+import { KurrentTeamRepository } from './repositories/kurrentTeamRepository.ts';
+import { TeamFiles } from './repositories/teamFiles.ts';
+import type { TeamRepository } from './repositories/teamRepository.ts';
 import { TrainerSettingsFiles } from './repositories/trainerSettings.ts';
 import sessionRoutes from './routes/session.ts';
 import settingsRoutes from './routes/settings.ts';
 import systemRoutes from './routes/system.ts';
+import teamRoutes from './routes/teams.ts';
 import { SettingsService } from './services/settingsService.ts';
+import { TeamService } from './services/teamService.ts';
 import { TrainerDirectory } from './services/trainerDirectory.ts';
 
 const API_PREFIX = '/api/v1';
@@ -23,6 +28,8 @@ export type AppOptions = {
   version: string;
   /** Quelle der Team-Events für die Read-Models; ohne Angabe KurrentDB. Tests setzen eine eigene ein. */
   subscribeToTeamEvents?: SubscribeToTeamEvents;
+  /** Speicher der Teams; ohne Angabe KurrentDB. Tests setzen einen eigenen ein. */
+  teamRepository?: TeamRepository;
   /** Ablage der Dateien; ohne Angabe das Dateisystem unter `DATA_DIR`. Tests setzen eine eigene ein. */
   fileStore?: FileStore;
 };
@@ -44,6 +51,13 @@ async function app(fastify: FastifyInstance, opts: AppOptions) {
   const trainers = new TrainerDirectory(fastify.config.trainers);
   const fileStore = opts.fileStore ?? new NodeFileStore(fastify.config.dataDir);
   const settings = new SettingsService(new TrainerSettingsFiles(fileStore), fastify.readModels);
+  const teams = new TeamService({
+    repository: opts.teamRepository ?? new KurrentTeamRepository(fastify.kurrentDb),
+    waitForRevision: (teamId, revision) => fastify.projection.waitForRevision(teamId, revision),
+    overview: fastify.readModels,
+    files: new TeamFiles(fileStore),
+    activateTeam: (trainerId, teamId) => settings.activate(trainerId, teamId),
+  });
 
   await fastify.register(rateLimit, { global: false });
   await fastify.register(authentication, { sessionKey: fastify.config.sessionKey, trainers });
@@ -65,6 +79,12 @@ async function app(fastify: FastifyInstance, opts: AppOptions) {
   await fastify.register(systemRoutes, { prefix: API_PREFIX, version: opts.version });
   await fastify.register(sessionRoutes, { prefix: API_PREFIX, trainers });
   await fastify.register(settingsRoutes, { prefix: API_PREFIX, settings });
+  await fastify.register(teamRoutes, {
+    prefix: API_PREFIX,
+    teams,
+    overview: fastify.readModels,
+    projection: fastify.projection,
+  });
 }
 
 export default fp(app, { name: 'kaderblick-app', dependencies: ['kaderblick-config'] });

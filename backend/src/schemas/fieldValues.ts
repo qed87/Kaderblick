@@ -48,14 +48,17 @@ export const themeSchema = z.enum(['light', 'dark', 'system']);
 export type Theme = z.infer<typeof themeSchema>;
 
 /**
+ * Saison im Format `JJJJ_JJ`, nur die Form. Ob der zweite Teil das Folgejahr ist, prüft das Team
+ * (`InvalidSeason`); die API lehnt nur eine falsche Form mit `400` ab.
+ */
+export const seasonFormatSchema = z.string().regex(/^\d{4}_\d{2}$/, 'Saison muss das Format JJJJ_JJ haben');
+
+/**
  * Saison im Format `JJJJ_JJ`, wobei `JJ` die letzten beiden Ziffern von `JJJJ + 1` sind
  * (z. B. `2026_27`, `2099_00`; Regel 2 in 5.2).
  */
-export const seasonSchema = z
-  .string()
-  .regex(/^\d{4}_\d{2}$/, 'Saison muss das Format JJJJ_JJ haben')
-  .refine(
-    (season) => Number(season.slice(5)) === (Number(season.slice(0, 4)) + 1) % 100,
-    'Zweiter Teil der Saison muss das Folgejahr sein',
-  );
+export const seasonSchema = seasonFormatSchema.refine(
+  (season) => Number(season.slice(5)) === (Number(season.slice(0, 4)) + 1) % 100,
+  'Zweiter Teil der Saison muss das Folgejahr sein',
+);
 export type Season = z.infer<typeof seasonSchema>;

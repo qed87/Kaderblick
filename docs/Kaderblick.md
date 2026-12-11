@@ -534,7 +534,7 @@ Das Frontend prüft die Felder bereits bei der Eingabe und zeigt Fehler direkt a
 5. Der Service setzt das neue Team als aktives Team des anlegenden Trainers. Andere Trainer behalten ihr aktives Team.
 6. Antwort: `201` mit der `teamId` und einem `Location`-Header.
 
-Schlägt Schritt 4 fehl, bleibt das Team ohne Wappen bzw. Trainerangabe bestehen. Die Antwort ist trotzdem `201`, enthält aber einen Hinweis; das Frontend zeigt „Team angelegt, Wappen bzw. Trainer konnten nicht gespeichert werden“. Beides lässt sich unter [4.5.2](#452-team-bearbeiten-und-löschen) nachtragen.
+Schlägt Schritt 4 oder 5 fehl, bleibt das Team ohne Wappen bzw. Trainerangabe bestehen bzw. wird nicht aktiv. Die Antwort ist trotzdem `201`, enthält aber einen Hinweis (`warnings` mit `crest`, `coaches` bzw. `activeTeam`); das Frontend zeigt „Team angelegt, Wappen bzw. Trainer konnten nicht gespeichert werden“. Beides lässt sich unter [4.5.2](#452-team-bearbeiten-und-löschen) nachtragen.
 
 **Fehlermeldungen im Frontend**
 
@@ -1270,7 +1270,7 @@ Alle Pfade sind relativ zu `/api/v1`. Die genauen Schemas von Anfragen und Antwo
 | Methode | Pfad | Zweck | Antwort |
 |---|---|---|---|
 | `GET` | `/teams` | alle nicht gelöschten Teams, sortiert ([4.5](#45-team)) | `200` |
-| `POST` | `/teams` | Team anlegen, `multipart/form-data` mit Teil `data` (JSON: `name`, `season`, `tier`, `coaches`) und optional `crestOriginal`, `crestCropped` ([4.5.1](#451-team-anlegen)) | `201 { teamId }` |
+| `POST` | `/teams` | Team anlegen, `multipart/form-data` mit Teil `data` (JSON: `name`, `season`, `tier`, `coaches`) und optional `crestOriginal`, `crestCropped` ([4.5.1](#451-team-anlegen)) | `201 { teamId, warnings? }` |
 | `GET` | `/teams/{teamId}` | Teamdaten inkl. Trainerangabe und Kennzahlen | `200` |
 | `PATCH` | `/teams/{teamId}` | ein Feld: `name`, `season`, `tier`, `coaches` ([4.5.2](#452-team-bearbeiten-und-löschen)) | `200` |
 | `DELETE` | `/teams/{teamId}` | Team löschen | `204` |

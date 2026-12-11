@@ -1,11 +1,20 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { INTERNAL_ERROR, type ProblemDetails, sendProblem } from '../plugins/errorHandler.ts';
+import type { GlobalPosition } from '../projections/projection.ts';
 import type { Revision } from '../repositories/teamRepository.ts';
 import type { TeamWriteError, TeamWritten } from '../services/teamService.ts';
 
 /** Die Revision eines Teams als `ETag`, in Anführungszeichen (6.1.4). */
 export function revisionTag(revision: Revision): string {
   return `"${revision}"`;
+}
+
+/**
+ * Die zuletzt verarbeitete Position aller Team-Events als `ETag` der Team-Liste (6.1.4); `"0"`,
+ * solange es noch keine Events gibt.
+ */
+export function positionTag(position: GlobalPosition | undefined): string {
+  return position ? `"${position.commit}-${position.prepare}"` : '"0"';
 }
 
 /** `If-None-Match` mit einer Liste von Tags, auch schwachen (`W/"42"`), oder `*`. */
@@ -18,12 +27,11 @@ function matches(ifNoneMatch: string | undefined, tag: string): boolean {
 }
 
 /**
- * Für lesende Team-Endpunkte (6.1.4, 7.2): setzt die Revision der Read-Models als `ETag`. Kennt das
- * Frontend diesen Stand schon (`If-None-Match`), antwortet die Funktion mit `304` ohne Body und
- * liefert `true`; die Route sendet dann nichts mehr.
+ * Für lesende Endpunkte (6.1.4, 7.2): setzt den Stand der Read-Models als `ETag` (`revisionTag`
+ * bzw. `positionTag`). Kennt das Frontend diesen Stand schon (`If-None-Match`), antwortet die
+ * Funktion mit `304` ohne Body und liefert `true`; die Route sendet dann nichts mehr.
  */
-export function replyNotModified(request: FastifyRequest, reply: FastifyReply, revision: Revision): boolean {
-  const tag = revisionTag(revision);
+export function replyNotModified(request: FastifyRequest, reply: FastifyReply, tag: string): boolean {
   reply.header('etag', tag);
   if (!matches(request.headers['if-none-match'], tag)) return false;
   void reply.code(304).send();
@@ -88,6 +96,20 @@ export function teamProblem(error: TeamWriteError): ProblemDetails | undefined {
         ),
         currentValue: error.currentValue,
       };
+    case 'DuplicateTeam':
+      return problem(
+        'DuplicateTeam',
+        409,
+        'Das Team existiert bereits.',
+        'Ein Team mit diesem Namen und dieser Saison existiert bereits.',
+      );
+    case 'LastTeam':
+      return problem(
+        'LastTeam',
+        422,
+        'Das letzte Team kann nicht gelöscht werden.',
+        'Das letzte Team kann nicht gelöscht werden. Lege zuerst ein weiteres Team an.',
+      );
     case 'ConcurrencyConflict':
       return problem(
         'ConcurrencyConflict',
@@ -97,17 +119,18 @@ export function teamProblem(error: TeamWriteError): ProblemDetails | undefined {
       );
     case 'InvalidEvent':
     case 'EventStoreError':
+    case 'FileStoreError':
       return undefined;
   }
 }
 
 /**
- * Sendet den Fehler eines Team-Vorgangs. Fehler des Event Stores sind nicht fachlich: Sie werden
- * protokolliert und ohne Details als `500` gemeldet.
+ * Sendet den Fehler eines Team-Vorgangs. Fehler des Event Stores und der Dateiablage sind nicht
+ * fachlich: Sie werden protokolliert und ohne Details als `500` gemeldet.
  */
 export function sendTeamError(request: FastifyRequest, reply: FastifyReply, error: TeamWriteError): FastifyReply {
   const known = teamProblem(error);
   if (known) return sendProblem(reply, known);
-  request.log.error({ error }, 'Fehler beim Zugriff auf den Event Store');
+  request.log.error({ error }, 'Fehler beim Zugriff auf Event Store oder Dateiablage');
   return sendProblem(reply, { ...INTERNAL_ERROR, status: 500, detail: 'Die Anfrage konnte nicht verarbeitet werden.' });
 }

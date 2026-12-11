@@ -62,6 +62,16 @@ export class SettingsService {
       });
   }
 
+  /**
+   * Macht ein soeben angelegtes Team zum aktiven Team des Trainers (4.5.1). Ohne Prüfung über die
+   * Team-Übersicht: Sie kennt das neue Team womöglich noch nicht (7.1).
+   */
+  activate(trainerId: TrainerId, teamId: TeamId): ResultAsync<void, FileStoreError> {
+    return this.#files
+      .read(trainerId)
+      .andThen((stored) => this.#files.write(trainerId, { ...stored, activeTeamId: teamId }));
+  }
+
   #ensureTeamExists(change: SettingsChange): Result<void, SettingsError> {
     if (change.field !== 'activeTeamId') return ok(undefined);
     const team = this.#teams.teamSummary(change.value);

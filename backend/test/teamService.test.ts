@@ -1,24 +1,30 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
-import type { ResultAsync } from 'neverthrow';
+import { errAsync, okAsync, type ResultAsync } from 'neverthrow';
 import { Team } from '../src/domain/team.ts';
+import { ReadModels } from '../src/projections/readModels.ts';
+import type { FileStore } from '../src/repositories/fileStore.ts';
+import { TeamFiles } from '../src/repositories/teamFiles.ts';
 import type { Revision, TeamRepositoryError } from '../src/repositories/teamRepository.ts';
-import type { TeamId } from '../src/schemas/ids.ts';
-import { TeamService, type WaitForRevision } from '../src/services/teamService.ts';
-import { InMemoryTeamRepository } from './helpers/inMemoryTeamRepository.ts';
+import type { TeamId, TrainerId } from '../src/schemas/ids.ts';
+import { type ActivateTeam, TeamService, type WaitForRevision } from '../src/services/teamService.ts';
+import { FailingFileStore } from './helpers/failingFileStore.ts';
+import { InMemoryFileStore } from './helpers/inMemoryFileStore.ts';
+import { InMemoryTeamRepository, type OnSaved } from './helpers/inMemoryTeamRepository.ts';
 
-const TEAM_ID = 7;
+const TRAINER = 'max.muster@example.org';
+const RECORDED_AT = new Date('2026-12-01T00:00:00Z');
 
 /**
- * Repository, das vor den ersten `saves` Speichervorgängen jeweils einen anderen Trainer
- * dazwischenschreiben lässt: So entsteht ein `ConcurrencyConflict`.
+ * Repository, das vor den ersten `interruptions` Speichervorgängen eines bestehenden Teams jeweils
+ * einen anderen Trainer dazwischenschreiben lässt: So entsteht ein `ConcurrencyConflict`.
  */
 class InterruptedRepository extends InMemoryTeamRepository {
   interruptions: number;
   saves = 0;
 
-  constructor(interruptions: number) {
-    super();
+  constructor(interruptions: number, onSaved: OnSaved) {
+    super(onSaved);
     this.interruptions = interruptions;
   }
 
@@ -32,16 +38,38 @@ class InterruptedRepository extends InMemoryTeamRepository {
   }
 }
 
-async function seed(repository: InMemoryTeamRepository): Promise<void> {
-  const team = Team.create({ teamId: TEAM_ID, name: 'U19', season: '2026_27', tier: null })._unsafeUnwrap();
-  (await repository.save(TEAM_ID, team, null))._unsafeUnwrap();
+type FixtureOptions = { interruptions?: number; store?: FileStore; activationFails?: boolean };
+
+/** Service mit Repository und Dateien im Speicher; die Read-Models sehen jedes gespeicherte Event sofort. */
+function fixture({ interruptions = 0, store = new InMemoryFileStore(), activationFails = false }: FixtureOptions = {}) {
+  const readModels = new ReadModels();
+  const repository = new InterruptedRepository(interruptions, (teamId, event, revision) => {
+    readModels.apply({ teamId, revision, recordedAt: RECORDED_AT, event });
+  });
+  const files = new TeamFiles(store);
+  const activated: [TrainerId, TeamId][] = [];
+  const activateTeam: ActivateTeam = (trainerId, teamId) => {
+    if (activationFails) return errAsync({ type: 'FileStoreError', operation: 'write', code: 'ENOSPC' });
+    activated.push([trainerId, teamId]);
+    return okAsync(undefined);
+  };
+  const service = new TeamService({ repository, waitForRevision, overview: readModels, files, activateTeam });
+  return { service, repository, readModels, files, activated };
 }
 
-/** Der Name ist privat; ein Umbenennen auf den aktuellen Namen erzeugt kein Event. */
-async function hasName(repository: InMemoryTeamRepository, name: string): Promise<boolean> {
-  const { team } = (await repository.load(TEAM_ID))._unsafeUnwrap();
-  team.rename(name)._unsafeUnwrap();
-  return team.pendingEvents.length === 0;
+type Fixture = ReturnType<typeof fixture>;
+
+async function seed(fx: Fixture, teamId: TeamId, name = 'U19', season = '2026_27'): Promise<void> {
+  const team = Team.create({ teamId, name, season, tier: null })._unsafeUnwrap();
+  (await fx.repository.save(teamId, team, null))._unsafeUnwrap();
+  fx.repository.saves = 0;
+}
+
+async function deleteSeeded(fx: Fixture, teamId: TeamId): Promise<void> {
+  const { team, revision } = (await fx.repository.load(teamId))._unsafeUnwrap();
+  team.delete()._unsafeUnwrap();
+  (await fx.repository.save(teamId, team, revision))._unsafeUnwrap();
+  fx.repository.saves = 0;
 }
 
 let waited: { teamId: TeamId; revision: Revision }[];
@@ -56,81 +84,307 @@ beforeEach(() => {
   reached = true;
 });
 
-describe('TeamService.change', () => {
+describe('TeamService: Ändern eines bestehenden Teams', () => {
   it('lädt, ändert, speichert und wartet auf die neue Revision', async () => {
-    const repository = new InMemoryTeamRepository();
-    await seed(repository);
+    const fx = fixture();
+    await seed(fx, 7);
 
-    const written = await new TeamService(repository, waitForRevision).change(TEAM_ID, (team) => team.rename('U19 II'));
+    const written = await fx.service.renameTeam(7, 'U19 II', 'U19');
 
     assert.deepEqual(written._unsafeUnwrap(), { revision: 1n, projectionPending: false });
-    assert.deepEqual(waited, [{ teamId: TEAM_ID, revision: 1n }]);
-    assert.equal(await hasName(repository, 'U19 II'), true);
+    assert.deepEqual(waited, [{ teamId: 7, revision: 1n }]);
+    assert.equal(fx.readModels.teamSummary(7)?.name, 'U19 II');
   });
 
   it('meldet, wenn die Read-Models die Revision nicht rechtzeitig verarbeitet haben', async () => {
-    const repository = new InMemoryTeamRepository();
-    await seed(repository);
+    const fx = fixture();
+    await seed(fx, 7);
     reached = false;
 
-    const written = await new TeamService(repository, waitForRevision).change(TEAM_ID, (team) => team.rename('U19 II'));
+    const written = await fx.service.renameTeam(7, 'U19 II', 'U19');
 
     assert.deepEqual(written._unsafeUnwrap(), { revision: 1n, projectionPending: true });
   });
 
   it('liefert ohne Änderung die bisherige Revision', async () => {
-    const repository = new InMemoryTeamRepository();
-    await seed(repository);
+    const fx = fixture();
+    await seed(fx, 7);
 
-    const written = await new TeamService(repository, waitForRevision).change(TEAM_ID, (team) => team.rename('U19'));
+    const written = await fx.service.renameTeam(7, 'U19', 'U19');
 
     assert.deepEqual(written._unsafeUnwrap(), { revision: 0n, projectionPending: false });
   });
 
   it('wiederholt nach einem gleichzeitigen Speichern einmal gegen den neuen Stand', async () => {
-    const repository = new InterruptedRepository(1);
-    await seed(repository);
-    let calls = 0;
+    const fx = fixture({ interruptions: 1 });
+    await seed(fx, 7);
 
-    const written = await new TeamService(repository, waitForRevision).change(TEAM_ID, (team) => {
-      calls += 1;
-      return team.rename('U19 II');
-    });
+    const written = await fx.service.changeSeason(7, '2027_28', '2026_27');
 
     assert.deepEqual(written._unsafeUnwrap(), { revision: 2n, projectionPending: false });
-    assert.equal(calls, 2, 'die Geschäftsmethode läuft erneut gegen den neu geladenen Stand');
-    assert.equal(await hasName(repository, 'U19 II'), true);
+    assert.equal(fx.repository.saves, 2, 'erster Versuch und eine Wiederholung');
   });
 
   it('meldet einen zweiten Konflikt und wartet dann auf nichts', async () => {
-    const repository = new InterruptedRepository(2);
-    await seed(repository);
+    const fx = fixture({ interruptions: 2 });
+    await seed(fx, 7);
 
-    const written = await new TeamService(repository, waitForRevision).change(TEAM_ID, (team) => team.rename('U19 II'));
+    const written = await fx.service.renameTeam(7, 'U19 II', 'U19');
 
-    assert.deepEqual(written._unsafeUnwrapErr(), { type: 'ConcurrencyConflict', teamId: TEAM_ID });
-    assert.equal(repository.saves, 3, 'Anlegen, erster Versuch, eine Wiederholung');
+    assert.deepEqual(written._unsafeUnwrapErr(), { type: 'ConcurrencyConflict', teamId: 7 });
+    assert.equal(fx.repository.saves, 2);
     assert.deepEqual(waited, []);
   });
 
   it('reicht fachliche Fehler unverändert weiter und speichert nichts', async () => {
-    const repository = new InterruptedRepository(0);
-    await seed(repository);
+    const fx = fixture();
+    await seed(fx, 7);
 
-    const written = await new TeamService(repository, waitForRevision).change(TEAM_ID, (team) =>
-      team.rename('U19 II', 'U17'),
-    );
+    const written = await fx.service.renameTeam(7, 'U19 II', 'U17');
 
     assert.deepEqual(written._unsafeUnwrapErr(), { type: 'EditConflict', field: 'name', currentValue: 'U19' });
-    assert.equal(repository.saves, 1, 'nur das Anlegen');
+    assert.equal(fx.repository.saves, 0);
     assert.deepEqual(waited, []);
   });
 
   it('meldet ein unbekanntes Team', async () => {
-    const written = await new TeamService(new InMemoryTeamRepository(), waitForRevision).change(TEAM_ID, (team) =>
-      team.rename('U19 II'),
-    );
+    const written = await fixture().service.changeTier(7, 'Kreisliga', null);
+    assert.deepEqual(written._unsafeUnwrapErr(), { type: 'TeamNotFound', teamId: 7 });
+  });
 
-    assert.deepEqual(written._unsafeUnwrapErr(), { type: 'TeamNotFound', teamId: TEAM_ID });
+  it('lehnt Name und Saison eines anderen nicht gelöschten Teams ab', async () => {
+    const fx = fixture();
+    await seed(fx, 1, 'U19', '2026_27');
+    await seed(fx, 2, 'U17', '2026_27');
+    await seed(fx, 3, 'U19', '2025_26');
+
+    assert.deepEqual((await fx.service.renameTeam(2, ' U19 ', 'U17'))._unsafeUnwrapErr(), { type: 'DuplicateTeam' });
+    assert.deepEqual((await fx.service.changeSeason(3, '2026_27', '2025_26'))._unsafeUnwrapErr(), {
+      type: 'DuplicateTeam',
+    });
+    assert.equal(fx.repository.saves, 0);
+  });
+
+  it('entfernt eine leere Spielklasse', async () => {
+    const fx = fixture();
+    await seed(fx, 7);
+    (await fx.service.changeTier(7, 'Kreisliga', null))._unsafeUnwrap();
+
+    (await fx.service.changeTier(7, '  ', 'Kreisliga'))._unsafeUnwrap();
+
+    assert.equal(fx.readModels.teamSummary(7)?.tier, null);
+  });
+});
+
+describe('TeamService.createTeam', () => {
+  const U19 = { name: 'U19', season: '2026_27', tier: 'Kreisliga', coaches: null };
+
+  it('vergibt die Nummer nach der höchsten bekannten, auch eines gelöschten Teams, und macht das Team aktiv', async () => {
+    const fx = fixture();
+    await seed(fx, 1, 'U17');
+    await seed(fx, 4, 'U15');
+    await deleteSeeded(fx, 4);
+
+    const created = (await fx.service.createTeam(TRAINER, U19))._unsafeUnwrap();
+
+    assert.deepEqual(created, { teamId: 5, written: { revision: 0n, projectionPending: false }, warnings: [] });
+    assert.equal(fx.readModels.teamSummary(5)?.tier, 'Kreisliga');
+    assert.deepEqual(fx.activated, [[TRAINER, 5]]);
+  });
+
+  it('überspringt endgültig gelöschte Nummern', async () => {
+    const fx = fixture();
+    fx.repository.tombstone(1);
+    fx.repository.tombstone(2);
+    fx.repository.tombstone(3);
+
+    assert.equal((await fx.service.createTeam(TRAINER, U19))._unsafeUnwrap().teamId, 4);
+  });
+
+  it('versucht einmal die nächste Nummer, wenn der Stream schon besteht', async () => {
+    const fx = fixture();
+    fx.repository.appendRaw(1, 'TeamCreated', { teamId: 1, name: 'U17', season: '2026_27', tier: null });
+
+    assert.equal((await fx.service.createTeam(TRAINER, U19))._unsafeUnwrap().teamId, 2);
+  });
+
+  it('meldet einen Konflikt, wenn auch die nächste Nummer vergeben ist', async () => {
+    const fx = fixture();
+    for (const teamId of [1, 2]) {
+      fx.repository.appendRaw(teamId, 'TeamCreated', { teamId, name: `U${teamId}`, season: '2026_27', tier: null });
+    }
+
+    const created = await fx.service.createTeam(TRAINER, U19);
+
+    assert.deepEqual(created._unsafeUnwrapErr(), { type: 'ConcurrencyConflict', teamId: 2 });
+    assert.deepEqual(fx.activated, []);
+  });
+
+  it('lehnt Name und Saison eines nicht gelöschten Teams ab, ohne Leerzeichen am Rand', async () => {
+    const fx = fixture();
+    await seed(fx, 1);
+
+    const created = await fx.service.createTeam(TRAINER, { ...U19, name: ' U19 ' });
+
+    assert.deepEqual(created._unsafeUnwrapErr(), { type: 'DuplicateTeam' });
+    assert.equal(fx.repository.saves, 0);
+  });
+
+  it('reicht Fehler des Teams weiter', async () => {
+    const created = await fixture().service.createTeam(TRAINER, { ...U19, season: '2026_28' });
+    assert.deepEqual(created._unsafeUnwrapErr(), { type: 'InvalidSeason' });
+  });
+
+  it('speichert die Trainerangabe nach dem Anlegen', async () => {
+    const fx = fixture();
+
+    const created = (await fx.service.createTeam(TRAINER, { ...U19, coaches: ' Max Muster ' }))._unsafeUnwrap();
+
+    assert.deepEqual(created.written, { revision: 1n, projectionPending: false });
+    assert.equal((await fx.files.readCoaches(1))._unsafeUnwrap(), 'Max Muster');
+  });
+
+  it('legt das Team an, auch wenn die Trainerangabe nicht gespeichert werden kann', async () => {
+    const fx = fixture({ store: new FailingFileStore('write') });
+
+    const created = (await fx.service.createTeam(TRAINER, { ...U19, coaches: 'Max Muster' }))._unsafeUnwrap();
+
+    assert.deepEqual(created.warnings, [
+      { part: 'coaches', error: { type: 'FileStoreError', operation: 'write', code: 'ENOSPC' } },
+    ]);
+    assert.deepEqual(created.written, { revision: 0n, projectionPending: false });
+    assert.deepEqual(fx.activated, [[TRAINER, 1]]);
+  });
+
+  it('legt das Team an, auch wenn es nicht aktiv gesetzt werden kann', async () => {
+    const created = (await fixture({ activationFails: true }).service.createTeam(TRAINER, U19))._unsafeUnwrap();
+
+    assert.deepEqual(created.warnings, [
+      { part: 'activeTeam', error: { type: 'FileStoreError', operation: 'write', code: 'ENOSPC' } },
+    ]);
+  });
+});
+
+describe('TeamService: Trainerangabe', () => {
+  it('schreibt die Datei und das Event', async () => {
+    const fx = fixture();
+    await seed(fx, 7);
+
+    const written = await fx.service.changeCoaches(7, 'Max Muster', null);
+
+    assert.deepEqual(written._unsafeUnwrap(), { revision: 1n, projectionPending: false });
+    assert.equal((await fx.files.readCoaches(7))._unsafeUnwrap(), 'Max Muster');
+  });
+
+  it('schreibt für ein gelöschtes Team keine Datei', async () => {
+    const fx = fixture();
+    await seed(fx, 7);
+    await deleteSeeded(fx, 7);
+
+    assert.deepEqual((await fx.service.changeCoaches(7, 'Max Muster', null))._unsafeUnwrapErr(), { type: 'TeamDeleted' });
+    assert.equal((await fx.files.readCoaches(7))._unsafeUnwrap(), '');
+  });
+
+  it('meldet einen Bearbeitungskonflikt mit dem Inhalt der Datei', async () => {
+    const fx = fixture();
+    await seed(fx, 7);
+    (await fx.service.changeCoaches(7, 'Erika Beispiel'))._unsafeUnwrap();
+
+    for (const previous of ['Max Muster', null]) {
+      const written = await fx.service.changeCoaches(7, 'Max Muster, Tom', previous);
+      assert.deepEqual(written._unsafeUnwrapErr(), {
+        type: 'EditConflict',
+        field: 'coaches',
+        currentValue: 'Erika Beispiel',
+      });
+    }
+    assert.equal((await fx.files.readCoaches(7))._unsafeUnwrap(), 'Erika Beispiel');
+  });
+
+  for (const empty of ['', '  ']) {
+    it(`entfernt Event und Datei bei ${JSON.stringify(empty)}`, async () => {
+      const fx = fixture();
+      await seed(fx, 7);
+      (await fx.service.changeCoaches(7, 'Max Muster'))._unsafeUnwrap();
+
+      const written = await fx.service.changeCoaches(7, empty, 'Max Muster');
+
+      assert.deepEqual(written._unsafeUnwrap(), { revision: 2n, projectionPending: false });
+      assert.equal((await fx.files.readCoaches(7))._unsafeUnwrap(), '');
+    });
+  }
+});
+
+describe('TeamService.deleteTeam', () => {
+  it('löscht das Team und danach seine Dateien', async () => {
+    const fx = fixture();
+    await seed(fx, 1);
+    await seed(fx, 2, 'U17');
+    (await fx.service.changeCoaches(2, 'Max Muster'))._unsafeUnwrap();
+
+    const written = await fx.service.deleteTeam(2);
+
+    assert.deepEqual(written._unsafeUnwrap(), { revision: 2n, projectionPending: false });
+    assert.notEqual(fx.readModels.teamSummary(2)?.deletedAt, null);
+    assert.equal((await fx.files.readCoaches(2))._unsafeUnwrap(), '');
+  });
+
+  it('behält das letzte nicht gelöschte Team samt Dateien', async () => {
+    const fx = fixture();
+    await seed(fx, 1);
+    await seed(fx, 2, 'U17');
+    await deleteSeeded(fx, 2);
+    (await fx.service.changeCoaches(1, 'Max Muster'))._unsafeUnwrap();
+
+    assert.deepEqual((await fx.service.deleteTeam(1))._unsafeUnwrapErr(), { type: 'LastTeam' });
+    assert.equal((await fx.files.readCoaches(1))._unsafeUnwrap(), 'Max Muster');
+  });
+
+  it('ändert nichts an einem bereits gelöschten Team', async () => {
+    const fx = fixture();
+    await seed(fx, 1);
+    await seed(fx, 2, 'U17');
+    await deleteSeeded(fx, 2);
+
+    assert.deepEqual((await fx.service.deleteTeam(2))._unsafeUnwrap(), { revision: 1n, projectionPending: false });
+    assert.equal(fx.repository.saves, 1, 'save ohne neue Events schreibt nichts');
+  });
+
+  it('meldet ein unbekanntes Team', async () => {
+    const fx = fixture();
+    await seed(fx, 1);
+    assert.deepEqual((await fx.service.deleteTeam(9))._unsafeUnwrapErr(), { type: 'TeamNotFound', teamId: 9 });
+  });
+});
+
+describe('TeamService.readTeam', () => {
+  it('liefert das Team mit Trainerangabe, Kennzahlen und Revision', async () => {
+    const fx = fixture();
+    await seed(fx, 7);
+    (await fx.service.changeCoaches(7, 'Max Muster'))._unsafeUnwrap();
+
+    assert.deepEqual((await fx.service.readTeam(7))._unsafeUnwrap(), {
+      team: {
+        teamId: 7,
+        name: 'U19',
+        season: '2026_27',
+        tier: null,
+        hasCrest: false,
+        coaches: 'Max Muster',
+        playerCount: 0,
+        matchCount: 0,
+        trainingCount: 0,
+      },
+      revision: 1n,
+    });
+  });
+
+  it('meldet gelöschte und unbekannte Teams', async () => {
+    const fx = fixture();
+    await seed(fx, 7);
+    await deleteSeeded(fx, 7);
+
+    assert.deepEqual((await fx.service.readTeam(7))._unsafeUnwrapErr(), { type: 'TeamDeleted' });
+    assert.deepEqual((await fx.service.readTeam(8))._unsafeUnwrapErr(), { type: 'TeamNotFound', teamId: 8 });
   });
 });
