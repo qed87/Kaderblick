@@ -5,6 +5,7 @@ import { unlessEditConflict } from '../domain/values.ts';
 import type { ReadModels } from '../projections/readModels.ts';
 import type { TeamSummary } from '../projections/teamReadModel.ts';
 import type { FileStoreError } from '../repositories/fileStore.ts';
+import type { ImagePair, ImageVariant } from '../repositories/jpeg.ts';
 import type { TeamFiles } from '../repositories/teamFiles.ts';
 import type { Revision, TeamRepository, TeamRepositoryError } from '../repositories/teamRepository.ts';
 import type { TeamId, TrainerId } from '../schemas/ids.ts';
@@ -13,6 +14,9 @@ import type { TeamId, TrainerId } from '../schemas/ids.ts';
 export type TeamRuleError = { type: 'DuplicateTeam' } | { type: 'LastTeam' };
 
 export type TeamWriteError = DomainError | TeamRepositoryError | TeamRuleError | FileStoreError;
+
+/** Fehler aller Vorgänge des Services; nur das Lesen des Wappens kennt `CrestNotFound`. */
+export type TeamServiceError = TeamWriteError | { type: 'CrestNotFound' };
 
 /** Ergebnis eines Schreibvorgangs: die Revision danach und ob die Read-Models sie schon kennen. */
 export type TeamWritten = { revision: Revision; projectionPending: boolean };
@@ -32,7 +36,7 @@ export type TeamDetail = Omit<TeamSummary, 'deletedAt'> & { coaches: string | nu
 export type NewTeam = { name: string; season: string; tier: string | null; coaches: string | null };
 
 /** Ein Teil des Anlegens, der nach `TeamCreated` fehlgeschlagen ist; das Team besteht trotzdem (4.5.1). */
-export type CreateWarning = { part: 'coaches' | 'activeTeam'; error: TeamWriteError };
+export type CreateWarning = { part: 'crest' | 'coaches' | 'activeTeam'; error: TeamWriteError };
 
 export type CreatedTeam = { teamId: TeamId; written: TeamWritten; warnings: CreateWarning[] };
 
@@ -85,26 +89,33 @@ export class TeamService {
 
   /** Ein nicht gelöschtes Team mit Trainerangabe und Kennzahlen, dazu die Revision der Read-Models. */
   readTeam(teamId: TeamId): ResultAsync<{ team: TeamDetail; revision: Revision }, TeamWriteError> {
-    const summary = this.#overview.teamSummary(teamId);
-    const revision = this.#overview.revision(teamId);
-    if (!summary || revision === undefined) return errAsync({ type: 'TeamNotFound', teamId });
-    if (summary.deletedAt !== null) return errAsync({ type: 'TeamDeleted' });
-    const { teamId: id, name, season, tier, hasCrest, playerCount, matchCount, trainingCount } = summary;
-    const team = { teamId: id, name, season, tier, hasCrest, playerCount, matchCount, trainingCount };
-    return this.#files.readCoaches(teamId).map((coaches) => ({ team: { ...team, coaches: blankToNull(coaches) }, revision }));
+    return this.#readable(teamId).asyncAndThen(({ summary, revision }) => {
+      const { teamId: id, name, season, tier, hasCrest, playerCount, matchCount, trainingCount } = summary;
+      const team = { teamId: id, name, season, tier, hasCrest, playerCount, matchCount, trainingCount };
+      return this.#files.readCoaches(teamId).map((coaches) => ({ team: { ...team, coaches: blankToNull(coaches) }, revision }));
+    });
+  }
+
+  /** Ein Bild des Wappens eines nicht gelöschten Teams (6.2.2). */
+  readCrest(teamId: TeamId, variant: ImageVariant): ResultAsync<Buffer, TeamServiceError> {
+    return this.#readable(teamId)
+      .asyncAndThen(() => this.#files.readCrest(teamId, variant))
+      .andThen((image) => (image === null ? errAsync({ type: 'CrestNotFound' as const }) : okAsync(image)));
   }
 
   /**
    * Legt ein Team unter der nächsten freien Nummer an (4.5.1, 5.1.3). Erst wenn die Nummer
-   * feststeht, schreibt der Service die Trainerangabe und macht das Team zum aktiven Team des
+   * feststeht, schreibt der Service Wappen und Trainerangabe und macht das Team zum aktiven Team des
    * Trainers. Scheitert einer dieser Schritte, besteht das Team trotzdem; das Ergebnis nennt ihn.
    */
-  createTeam(trainerId: TrainerId, input: NewTeam): ResultAsync<CreatedTeam, TeamWriteError> {
+  createTeam(trainerId: TrainerId, input: NewTeam, crest?: ImagePair): ResultAsync<CreatedTeam, TeamWriteError> {
     if (this.#overview.hasActiveTeamNamed(input.name.trim(), input.season)) return errAsync({ type: 'DuplicateTeam' });
     const team = { name: input.name, season: input.season, tier: blankToNull(input.tier) };
     return this.#createNumbered(team, this.#overview.lastTeamId() + 1, false)
       .andThen(({ teamId, revision }) => this.#waitFor(teamId, revision).map((written) => ({ teamId, written })))
-      .andThen(({ teamId, written }) => this.#completeCreation(trainerId, teamId, blankToNull(input.coaches), written));
+      .andThen(({ teamId, written }) =>
+        this.#completeCreation(trainerId, teamId, { crest, coaches: blankToNull(input.coaches) }, written),
+      );
   }
 
   renameTeam(teamId: TeamId, name: string, previous: string): ResultAsync<TeamWritten, TeamWriteError> {
@@ -122,6 +133,22 @@ export class TeamService {
   /** Eine leere Spielklasse entfernt sie. */
   changeTier(teamId: TeamId, tier: string | null, previous: string | null): ResultAsync<TeamWritten, TeamWriteError> {
     return this.#write(teamId, (team) => team.changeTier(blankToNull(tier), blankToNull(previous)));
+  }
+
+  /** Schreibt erst die Bilder, dann das Event (4.5.2). */
+  uploadCrest(teamId: TeamId, crest: ImagePair): ResultAsync<TeamWritten, TeamWriteError> {
+    return this.#write(
+      teamId,
+      (team) => team.uploadCrest(),
+      () => this.#files.writeCrest(teamId, crest),
+    );
+  }
+
+  /** Schreibt erst das Event, dann löscht er die Bilder (4.5.2). */
+  removeCrest(teamId: TeamId): ResultAsync<TeamWritten, TeamWriteError> {
+    return this.#write(teamId, (team) => team.removeCrest()).andThen((written) =>
+      this.#files.removeCrest(teamId).map(() => written),
+    );
   }
 
   /**
@@ -181,27 +208,34 @@ export class TeamService {
   #completeCreation(
     trainerId: TrainerId,
     teamId: TeamId,
-    coaches: string | null,
+    { crest, coaches }: { crest: ImagePair | undefined; coaches: string | null },
     written: TeamWritten,
   ): ResultAsync<CreatedTeam, never> {
     const warnings: CreateWarning[] = [];
-    const withCoaches =
-      coaches === null
-        ? okAsync(written)
-        : this.changeCoaches(teamId, coaches).orElse((error) => {
-            warnings.push({ part: 'coaches', error });
-            return okAsync(written);
-          });
-    return withCoaches
-      .andThen((latest) =>
-        this.#activateTeam(trainerId, teamId)
-          .map(() => latest)
-          .orElse((error) => {
-            warnings.push({ part: 'activeTeam', error });
-            return okAsync(latest);
-          }),
-      )
+    /** Ein Schritt nach `TeamCreated`; scheitert er, bleibt der bisherige Stand und das Ergebnis nennt ihn. */
+    const attempt =
+      (part: CreateWarning['part'], step: ((latest: TeamWritten) => ResultAsync<TeamWritten, TeamWriteError>) | null) =>
+      (latest: TeamWritten): ResultAsync<TeamWritten, never> =>
+        step === null
+          ? okAsync(latest)
+          : step(latest).orElse((error) => {
+              warnings.push({ part, error });
+              return okAsync(latest);
+            });
+    return okAsync<TeamWritten>(written)
+      .andThen(attempt('crest', crest === undefined ? null : () => this.uploadCrest(teamId, crest)))
+      .andThen(attempt('coaches', coaches === null ? null : () => this.changeCoaches(teamId, coaches)))
+      .andThen(attempt('activeTeam', (latest) => this.#activateTeam(trainerId, teamId).map(() => latest)))
       .map((latest) => ({ teamId, written: latest, warnings }));
+  }
+
+  /** Das Team aus der Team-Übersicht, solange es besteht und nicht gelöscht ist. */
+  #readable(teamId: TeamId): Result<{ summary: TeamSummary; revision: Revision }, TeamWriteError> {
+    const summary = this.#overview.teamSummary(teamId);
+    const revision = this.#overview.revision(teamId);
+    if (!summary || revision === undefined) return err({ type: 'TeamNotFound', teamId });
+    if (summary.deletedAt !== null) return err({ type: 'TeamDeleted' });
+    return ok({ summary, revision });
   }
 
   /** Kein anderes nicht gelöschtes Team darf danach denselben Namen in derselben Saison haben. */

@@ -1,4 +1,4 @@
-import { err, ok, type Result } from 'neverthrow';
+import { err, ok, Result } from 'neverthrow';
 
 /** Höchstgröße je Bild (Original und Zuschnitt einzeln), siehe 4.5.1. */
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -25,4 +25,12 @@ export function parseJpeg(data: Buffer): Result<Jpeg, ImageError> {
   if (data.length > MAX_IMAGE_BYTES) return err({ type: 'ImageTooLarge' });
   if (!JPEG_START.every((byte, index) => data[index] === byte)) return err({ type: 'NotJpeg' });
   return ok(data as Jpeg);
+}
+
+/** Prüft Original und Zuschnitt; der erste Fehler zählt. */
+export function parseImagePair(original: Buffer, cropped: Buffer): Result<ImagePair, ImageError> {
+  return Result.combine([parseJpeg(original), parseJpeg(cropped)]).map(([parsedOriginal, parsedCropped]) => ({
+    original: parsedOriginal,
+    cropped: parsedCropped,
+  }));
 }
