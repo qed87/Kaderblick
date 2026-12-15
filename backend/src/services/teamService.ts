@@ -109,41 +109,63 @@ export class TeamService {
    * Scheitert Schritt 3 oder 4, besteht das Team trotzdem; das Ergebnis nennt den Schritt.
    */
   createTeam(trainerId: TrainerId, input: NewTeam, crest?: ImagePair): ResultAsync<CreatedTeam, TeamWriteError> {
-    if (this.#overview.hasActiveTeamNamed(input.name.trim(), input.season)) return errAsync({ type: 'DuplicateTeam' });
+    const create = async (): Promise<Result<CreatedTeam, TeamWriteError>> => {
+      if (this.#overview.hasActiveTeamNamed(input.name.trim(), input.season)) return err({ type: 'DuplicateTeam' });
 
-    // Eine endgültig gelöschte Nummer wird übersprungen, so oft wie nötig. Besteht der Stream
-    // schon (ein anderer Trainer war schneller), wird einmal die nächste Nummer versucht.
-    const saveUnder = (teamId: TeamId, retried: boolean): ResultAsync<{ teamId: TeamId; revision: Revision }, TeamWriteError> =>
-      Team.create({ teamId, name: input.name, season: input.season, tier: blankToNull(input.tier) })
-        .asyncAndThen((team) => this.#repository.save(teamId, team, null))
-        .map((revision) => ({ teamId, revision }))
-        .orElse((error) => {
-          if (error.type === 'StreamDeleted') return saveUnder(teamId + 1, retried);
-          if (error.type === 'ConcurrencyConflict' && !retried) return saveUnder(teamId + 1, true);
-          return errAsync(error);
-        });
+      // `TeamCreated` unter der nächsten freien Nummer speichern (5.1.3)
+      const tier = blankToNull(input.tier);
+      let teamId = this.#overview.lastTeamId() + 1;
+      let retried = false;
+      let written: TeamWritten;
+      for (;;) {
+        const saved = await Team.create({ teamId, name: input.name, season: input.season, tier }).asyncAndThen((team) =>
+          this.#repository.save(teamId, team, null),
+        );
+        const [revision, error] = saved.match(
+          (value) => [value, null] as const,
+          (failure) => [null, failure] as const,
+        );
+        if (error === null) {
+          written = await this.#waitFor(teamId, revision);
+          break;
+        }
+        if (error.type === 'StreamDeleted') {
+          teamId += 1; // endgültig gelöschte Nummer überspringen, so oft wie nötig
+        } else if (error.type === 'ConcurrencyConflict' && !retried) {
+          teamId += 1; // ein anderer Trainer war schneller: einmal die nächste Nummer
+          retried = true;
+        } else {
+          return err(error);
+        }
+      }
+      const warnings: CreateWarning[] = [];
 
-    const coaches = blankToNull(input.coaches);
-    const warnings: CreateWarning[] = [];
-    const warn = (part: CreateWarning['part']) => (error: TeamWriteError) => {
-      warnings.push({ part, error });
-      return okAsync(undefined);
+      if (crest) {
+        const crestSaved = await this.uploadCrest(teamId, crest);
+        crestSaved.match(
+          (latest) => (written = latest),
+          (error) => warnings.push({ part: 'crest', error }),
+        );
+      }
+
+      const coaches = blankToNull(input.coaches);
+      if (coaches !== null) {
+        const coachesSaved = await this.changeCoaches(teamId, coaches);
+        coachesSaved.match(
+          (latest) => (written = latest),
+          (error) => warnings.push({ part: 'coaches', error }),
+        );
+      }
+
+      const activated = await this.#activateTeam(trainerId, teamId);
+      activated.match(
+        () => undefined,
+        (error) => warnings.push({ part: 'activeTeam', error }),
+      );
+
+      return ok({ teamId, written, warnings });
     };
-
-    return saveUnder(this.#overview.lastTeamId() + 1, false).andThen(({ teamId, revision }) =>
-      this.#waitFor(teamId, revision).andThen((created) => {
-        let written = created;
-        const remember = (latest: TeamWritten) => {
-          written = latest;
-        };
-        return (crest ? this.uploadCrest(teamId, crest).map(remember).orElse(warn('crest')) : okAsync(undefined))
-          .andThen(() =>
-            coaches === null ? okAsync(undefined) : this.changeCoaches(teamId, coaches).map(remember).orElse(warn('coaches')),
-          )
-          .andThen(() => this.#activateTeam(trainerId, teamId).orElse(warn('activeTeam')))
-          .map(() => ({ teamId, written, warnings }));
-      }),
-    );
+    return new ResultAsync(create());
   }
 
   renameTeam(teamId: TeamId, name: string, previous: string): ResultAsync<TeamWritten, TeamWriteError> {
@@ -157,7 +179,7 @@ export class TeamService {
         .andThen(({ team, revision }) =>
           team.rename(name, previous).asyncAndThen(() => this.#repository.save(teamId, team, revision)),
         ),
-    ).andThen((revision) => this.#waitFor(teamId, revision));
+    ).map((revision) => this.#waitFor(teamId, revision));
   }
 
   changeSeason(teamId: TeamId, season: string, previous: string): ResultAsync<TeamWritten, TeamWriteError> {
@@ -171,7 +193,7 @@ export class TeamService {
         .andThen(({ team, revision }) =>
           team.changeSeason(season, previous).asyncAndThen(() => this.#repository.save(teamId, team, revision)),
         ),
-    ).andThen((revision) => this.#waitFor(teamId, revision));
+    ).map((revision) => this.#waitFor(teamId, revision));
   }
 
   /** Eine leere Spielklasse entfernt sie. */
@@ -184,7 +206,7 @@ export class TeamService {
             .changeTier(blankToNull(tier), blankToNull(previous))
             .asyncAndThen(() => this.#repository.save(teamId, team, revision)),
         ),
-    ).andThen((revision) => this.#waitFor(teamId, revision));
+    ).map((revision) => this.#waitFor(teamId, revision));
   }
 
   /**
@@ -214,7 +236,7 @@ export class TeamService {
           ),
         ),
       )
-      .andThen((revision) => this.#waitFor(teamId, revision));
+      .map((revision) => this.#waitFor(teamId, revision));
   }
 
   /** Schreibt erst das Event, dann löscht er die Datei. */
@@ -238,7 +260,7 @@ export class TeamService {
             ),
         ),
       )
-      .andThen((revision) => this.#waitFor(teamId, revision))
+      .map((revision) => this.#waitFor(teamId, revision))
       .andThen((written) => this.#files.removeCoaches(teamId).map(() => written));
   }
 
@@ -251,7 +273,7 @@ export class TeamService {
           .asyncAndThen(() => this.#files.writeCrest(teamId, crest))
           .andThen(() => this.#repository.save(teamId, team, revision)),
       ),
-    ).andThen((revision) => this.#waitFor(teamId, revision));
+    ).map((revision) => this.#waitFor(teamId, revision));
   }
 
   /** Schreibt erst das Event, dann löscht er die Bilder. */
@@ -261,7 +283,7 @@ export class TeamService {
         .load(teamId)
         .andThen(({ team, revision }) => team.removeCrest().asyncAndThen(() => this.#repository.save(teamId, team, revision))),
     )
-      .andThen((revision) => this.#waitFor(teamId, revision))
+      .map((revision) => this.#waitFor(teamId, revision))
       .andThen((written) => this.#files.removeCrest(teamId).map(() => written));
   }
 
@@ -277,7 +299,7 @@ export class TeamService {
         .load(teamId)
         .andThen(({ team, revision }) => team.delete().asyncAndThen(() => this.#repository.save(teamId, team, revision))),
     )
-      .andThen((revision) => this.#waitFor(teamId, revision))
+      .map((revision) => this.#waitFor(teamId, revision))
       .andThen((written) => this.#files.removeTeam(teamId).map(() => written));
   }
 
@@ -295,10 +317,8 @@ export class TeamService {
     return attempt().orElse((error) => (error.type === 'ConcurrencyConflict' ? attempt() : errAsync(error)));
   }
 
-  #waitFor(teamId: TeamId, revision: Revision): ResultAsync<TeamWritten, never> {
-    return ResultAsync.fromSafePromise(this.#waitForRevision(teamId, revision)).map((reached) => ({
-      revision,
-      projectionPending: !reached,
-    }));
+  async #waitFor(teamId: TeamId, revision: Revision): Promise<TeamWritten> {
+    const reached = await this.#waitForRevision(teamId, revision);
+    return { revision, projectionPending: !reached };
   }
 }
