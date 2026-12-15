@@ -24,6 +24,9 @@ const newTeamSchema = z.strictObject({
   coaches: coachesSchema.default(null),
 });
 
+/**
+ * Result.fromThrowable() returns a lambda expression that Returns a Result-Object.
+ */
 const parseJson = Result.fromThrowable((text: string): unknown => JSON.parse(text));
 
 /** Der Teil `data` eines `multipart/form-data`-Requests: JSON als Text. */
