@@ -266,16 +266,18 @@ export class Match extends Appointment<MatchRating> {
 
   recordResult(goalsFor: number, goalsAgainst: number, previous?: MatchResult | null): Result<void, DomainError> {
     const value = { goalsFor, goalsAgainst };
-    return unlessEditConflict({ field: 'result', current: this.#result, value, previous }, () =>
-      wholeNumber('goalsFor', goalsFor, 0)
-        .andThen(() => wholeNumber('goalsAgainst', goalsAgainst, 0))
-        .map(() => {
-          const unchanged = this.#result?.goalsFor === goalsFor && this.#result.goalsAgainst === goalsAgainst;
-          if (!unchanged) {
-            this.raise({ type: 'MatchResultRecorded', data: { appointmentId: this.id, goalsFor, goalsAgainst } });
-          }
-        }),
-    );
+    return unlessEditConflict({ field: 'result', current: this.#result, value, previous }, () => {
+      const validFor = wholeNumber('goalsFor', goalsFor, 0);
+      if (validFor.isErr()) return err(validFor.error);
+      const validAgainst = wholeNumber('goalsAgainst', goalsAgainst, 0);
+      if (validAgainst.isErr()) return err(validAgainst.error);
+
+      const unchanged = this.#result?.goalsFor === goalsFor && this.#result.goalsAgainst === goalsAgainst;
+      if (!unchanged) {
+        this.raise({ type: 'MatchResultRecorded', data: { appointmentId: this.id, goalsFor, goalsAgainst } });
+      }
+      return ok(undefined);
+    });
   }
 
   clearResult(previous?: MatchResult | null): Result<void, DomainError> {

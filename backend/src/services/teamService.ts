@@ -1,4 +1,4 @@
-import { err, errAsync, ok, okAsync, type Result, ResultAsync } from 'neverthrow';
+import { err, ok, type Result, type ResultAsync } from 'neverthrow';
 import type { DomainError } from '../domain/errors.ts';
 import { Team } from '../domain/team.ts';
 import { unlessEditConflict } from '../domain/values.ts';
@@ -85,19 +85,28 @@ export class TeamService {
   }
 
   /** Ein nicht gelöschtes Team mit Trainerangabe und Kennzahlen, dazu die Revision der Read-Models. */
-  readTeam(teamId: TeamId): ResultAsync<{ team: TeamDetail; revision: Revision }, TeamWriteError> {
-    return this.#loadSummary(teamId).asyncAndThen(({ summary, revision }) => {
-      const { teamId: id, name, season, tier, hasCrest, playerCount, matchCount, trainingCount } = summary;
-      const team = { teamId: id, name, season, tier, hasCrest, playerCount, matchCount, trainingCount };
-      return this.#files.readCoaches(teamId).map((coaches) => ({ team: { ...team, coaches: blankToNull(coaches) }, revision }));
-    });
+  async readTeam(teamId: TeamId): Promise<Result<{ team: TeamDetail; revision: Revision }, TeamWriteError>> {
+    const found = this.#loadSummary(teamId);
+    if (found.isErr()) return err(found.error);
+    const { summary, revision } = found.value;
+
+    const coaches = await this.#files.readCoaches(teamId);
+    if (coaches.isErr()) return err(coaches.error);
+
+    const { teamId: id, name, season, tier, hasCrest, playerCount, matchCount, trainingCount } = summary;
+    const team = { teamId: id, name, season, tier, hasCrest, playerCount, matchCount, trainingCount };
+    return ok({ team: { ...team, coaches: blankToNull(coaches.value) }, revision });
   }
 
   /** Ein Bild des Wappens eines nicht gelöschten Teams (6.2.2). */
-  readCrest(teamId: TeamId, variant: ImageVariant): ResultAsync<Buffer, TeamServiceError> {
-    return this.#loadSummary(teamId)
-      .asyncAndThen(() => this.#files.readCrest(teamId, variant))
-      .andThen((image) => (image === null ? errAsync({ type: 'CrestNotFound' as const }) : okAsync(image)));
+  async readCrest(teamId: TeamId, variant: ImageVariant): Promise<Result<Buffer, TeamServiceError>> {
+    const found = this.#loadSummary(teamId);
+    if (found.isErr()) return err(found.error);
+
+    const image = await this.#files.readCrest(teamId, variant);
+    if (image.isErr()) return err(image.error);
+    if (image.value === null) return err({ type: 'CrestNotFound' });
+    return ok(image.value);
   }
 
   /**
@@ -108,188 +117,240 @@ export class TeamService {
    * 4. Das Team zum aktiven Team des Trainers machen.
    * Scheitert Schritt 3 oder 4, besteht das Team trotzdem; das Ergebnis nennt den Schritt.
    */
-  createTeam(trainerId: TrainerId, input: NewTeam, crest?: ImagePair): ResultAsync<CreatedTeam, TeamWriteError> {
-    const create = async (): Promise<Result<CreatedTeam, TeamWriteError>> => {
-      if (this.#overview.hasActiveTeamNamed(input.name.trim(), input.season)) return err({ type: 'DuplicateTeam' });
+  async createTeam(trainerId: TrainerId, input: NewTeam, crest?: ImagePair): Promise<Result<CreatedTeam, TeamWriteError>> {
+    if (this.#overview.hasActiveTeamNamed(input.name.trim(), input.season)) return err({ type: 'DuplicateTeam' });
 
-      // `TeamCreated` unter der nächsten freien Nummer speichern (5.1.3)
-      const tier = blankToNull(input.tier);
-      let teamId = this.#overview.lastTeamId() + 1;
-      let retried = false;
-      let written: TeamWritten;
-      for (;;) {
-        const saved = await Team.create({ teamId, name: input.name, season: input.season, tier }).asyncAndThen((team) =>
-          this.#repository.save(teamId, team, null),
-        );
-        if (saved.isOk()) {
-          written = await this.#waitFor(teamId, saved.value);
-          break;
-        }
-        if (saved.error.type === 'StreamDeleted') {
-          teamId += 1; // endgültig gelöschte Nummer überspringen, so oft wie nötig
-        } else if (saved.error.type === 'ConcurrencyConflict' && !retried) {
-          teamId += 1; // ein anderer Trainer war schneller: einmal die nächste Nummer
-          retried = true;
-        } else {
-          return err(saved.error);
-        }
+    // `TeamCreated` unter der nächsten freien Nummer speichern (5.1.3)
+    const tier = blankToNull(input.tier);
+    let teamId = this.#overview.lastTeamId() + 1;
+    let retried = false;
+    let written: TeamWritten;
+    for (;;) {
+      const created = Team.create({ teamId, name: input.name, season: input.season, tier });
+      if (created.isErr()) return err(created.error);
+      const saved = await this.#repository.save(teamId, created.value, null);
+      if (saved.isOk()) {
+        written = await this.#waitFor(teamId, saved.value);
+        break;
       }
-      const warnings: CreateWarning[] = [];
-
-      if (crest) {
-        const crestSaved = await this.uploadCrest(teamId, crest);
-        if (crestSaved.isOk()) written = crestSaved.value;
-        else warnings.push({ part: 'crest', error: crestSaved.error });
+      if (saved.error.type === 'StreamDeleted') {
+        teamId += 1; // endgültig gelöschte Nummer überspringen, so oft wie nötig
+      } else if (saved.error.type === 'ConcurrencyConflict' && !retried) {
+        teamId += 1; // ein anderer Trainer war schneller: einmal die nächste Nummer
+        retried = true;
+      } else {
+        return err(saved.error);
       }
+    }
+    const warnings: CreateWarning[] = [];
 
-      const coaches = blankToNull(input.coaches);
-      if (coaches !== null) {
-        const coachesSaved = await this.changeCoaches(teamId, coaches);
-        if (coachesSaved.isOk()) written = coachesSaved.value;
-        else warnings.push({ part: 'coaches', error: coachesSaved.error });
-      }
+    if (crest) {
+      const crestSaved = await this.uploadCrest(teamId, crest);
+      if (crestSaved.isOk()) written = crestSaved.value;
+      else warnings.push({ part: 'crest', error: crestSaved.error });
+    }
 
-      const activated = await this.#activateTeam(trainerId, teamId);
-      if (activated.isErr()) warnings.push({ part: 'activeTeam', error: activated.error });
+    const coaches = blankToNull(input.coaches);
+    if (coaches !== null) {
+      const coachesSaved = await this.changeCoaches(teamId, coaches);
+      if (coachesSaved.isOk()) written = coachesSaved.value;
+      else warnings.push({ part: 'coaches', error: coachesSaved.error });
+    }
 
-      return ok({ teamId, written, warnings });
-    };
-    return new ResultAsync(create());
+    const activated = await this.#activateTeam(trainerId, teamId);
+    if (activated.isErr()) warnings.push({ part: 'activeTeam', error: activated.error });
+
+    return ok({ teamId, written, warnings });
   }
 
-  renameTeam(teamId: TeamId, name: string, previous: string): ResultAsync<TeamWritten, TeamWriteError> {
+  async renameTeam(teamId: TeamId, name: string, previous: string): Promise<Result<TeamWritten, TeamWriteError>> {
     const current = this.#overview.teamSummary(teamId);
     if (current && this.#overview.hasActiveTeamNamed(name.trim(), current.season, teamId)) {
-      return errAsync({ type: 'DuplicateTeam' });
+      return err({ type: 'DuplicateTeam' });
     }
-    return this.#retryOnConflict(() =>
-      this.#repository
-        .load(teamId)
-        .andThen(({ team, revision }) =>
-          team.rename(name, previous).asyncAndThen(() => this.#repository.save(teamId, team, revision)),
-        ),
-    ).map((revision) => this.#waitFor(teamId, revision));
+
+    const saved = await this.#retryOnConflict(async () => {
+      const loaded = await this.#repository.load(teamId);
+      if (loaded.isErr()) return err(loaded.error);
+      const { team, revision } = loaded.value;
+
+      const renamed = team.rename(name, previous);
+      if (renamed.isErr()) return err(renamed.error);
+
+      return this.#repository.save(teamId, team, revision);
+    });
+    if (saved.isErr()) return err(saved.error);
+
+    return ok(await this.#waitFor(teamId, saved.value));
   }
 
-  changeSeason(teamId: TeamId, season: string, previous: string): ResultAsync<TeamWritten, TeamWriteError> {
+  async changeSeason(teamId: TeamId, season: string, previous: string): Promise<Result<TeamWritten, TeamWriteError>> {
     const current = this.#overview.teamSummary(teamId);
     if (current && this.#overview.hasActiveTeamNamed(current.name, season, teamId)) {
-      return errAsync({ type: 'DuplicateTeam' });
+      return err({ type: 'DuplicateTeam' });
     }
-    return this.#retryOnConflict(() =>
-      this.#repository
-        .load(teamId)
-        .andThen(({ team, revision }) =>
-          team.changeSeason(season, previous).asyncAndThen(() => this.#repository.save(teamId, team, revision)),
-        ),
-    ).map((revision) => this.#waitFor(teamId, revision));
+
+    const saved = await this.#retryOnConflict(async () => {
+      const loaded = await this.#repository.load(teamId);
+      if (loaded.isErr()) return err(loaded.error);
+      const { team, revision } = loaded.value;
+
+      const changed = team.changeSeason(season, previous);
+      if (changed.isErr()) return err(changed.error);
+
+      return this.#repository.save(teamId, team, revision);
+    });
+    if (saved.isErr()) return err(saved.error);
+
+    return ok(await this.#waitFor(teamId, saved.value));
   }
 
   /** Eine leere Spielklasse entfernt sie. */
-  changeTier(teamId: TeamId, tier: string | null, previous: string | null): ResultAsync<TeamWritten, TeamWriteError> {
-    return this.#retryOnConflict(() =>
-      this.#repository
-        .load(teamId)
-        .andThen(({ team, revision }) =>
-          team
-            .changeTier(blankToNull(tier), blankToNull(previous))
-            .asyncAndThen(() => this.#repository.save(teamId, team, revision)),
-        ),
-    ).map((revision) => this.#waitFor(teamId, revision));
+  async changeTier(teamId: TeamId, tier: string | null, previous: string | null): Promise<Result<TeamWritten, TeamWriteError>> {
+    const saved = await this.#retryOnConflict(async () => {
+      const loaded = await this.#repository.load(teamId);
+      if (loaded.isErr()) return err(loaded.error);
+      const { team, revision } = loaded.value;
+
+      const changed = team.changeTier(blankToNull(tier), blankToNull(previous));
+      if (changed.isErr()) return err(changed.error);
+
+      return this.#repository.save(teamId, team, revision);
+    });
+    if (saved.isErr()) return err(saved.error);
+
+    return ok(await this.#waitFor(teamId, saved.value));
   }
 
   /**
    * Schreibt erst die Datei, dann das Event. Eine leere Trainerangabe entfernt sie. Ohne
    * `previous` (beim Anlegen) wird nicht auf einen Bearbeitungskonflikt geprüft (5.3.9).
    */
-  changeCoaches(teamId: TeamId, coaches: string, previous?: string | null): ResultAsync<TeamWritten, TeamWriteError> {
+  async changeCoaches(teamId: TeamId, coaches: string, previous?: string | null): Promise<Result<TeamWritten, TeamWriteError>> {
     const value = blankToNull(coaches);
     if (value === null) return this.removeCoaches(teamId, previous);
-    const unchanged =
-      previous === undefined
-        ? okAsync(undefined)
-        : this.#files.readCoaches(teamId).andThen((stored) =>
-            unlessEditConflict(
-              { field: 'coaches', current: blankToNull(stored), value: value, previous: blankToNull(previous) },
-              () => ok(undefined),
-            ),
-          );
-    return unchanged
-      .andThen(() =>
-        this.#retryOnConflict(() =>
-          this.#repository.load(teamId).andThen(({ team, revision }) =>
-            team
-              .changeCoaches()
-              .asyncAndThen(() => this.#files.writeCoaches(teamId, value))
-              .andThen(() => this.#repository.save(teamId, team, revision)),
-          ),
-        ),
-      )
-      .map((revision) => this.#waitFor(teamId, revision));
+
+    if (previous !== undefined) {
+      const stored = await this.#files.readCoaches(teamId);
+      if (stored.isErr()) return err(stored.error);
+      const edit = { field: 'coaches', current: blankToNull(stored.value), value, previous: blankToNull(previous) };
+      const unchanged = unlessEditConflict(edit, () => ok(undefined));
+      if (unchanged.isErr()) return err(unchanged.error);
+    }
+
+    const saved = await this.#retryOnConflict(async () => {
+      const loaded = await this.#repository.load(teamId);
+      if (loaded.isErr()) return err(loaded.error);
+      const { team, revision } = loaded.value;
+
+      const changed = team.changeCoaches();
+      if (changed.isErr()) return err(changed.error);
+
+      const written = await this.#files.writeCoaches(teamId, value);
+      if (written.isErr()) return err(written.error);
+
+      return this.#repository.save(teamId, team, revision);
+    });
+    if (saved.isErr()) return err(saved.error);
+
+    return ok(await this.#waitFor(teamId, saved.value));
   }
 
   /** Schreibt erst das Event, dann löscht er die Datei. */
-  removeCoaches(teamId: TeamId, previous?: string | null): ResultAsync<TeamWritten, TeamWriteError> {
-    const unchanged =
-      previous === undefined
-        ? okAsync(undefined)
-        : this.#files.readCoaches(teamId).andThen((stored) =>
-            unlessEditConflict(
-              { field: 'coaches', current: blankToNull(stored), value: null, previous: blankToNull(previous) },
-              () => ok(undefined),
-            ),
-          );
-    return unchanged
-      .andThen(() =>
-        this.#retryOnConflict(() =>
-          this.#repository
-            .load(teamId)
-            .andThen(({ team, revision }) =>
-              team.removeCoaches().asyncAndThen(() => this.#repository.save(teamId, team, revision)),
-            ),
-        ),
-      )
-      .map((revision) => this.#waitFor(teamId, revision))
-      .andThen((written) => this.#files.removeCoaches(teamId).map(() => written));
+  async removeCoaches(teamId: TeamId, previous?: string | null): Promise<Result<TeamWritten, TeamWriteError>> {
+    if (previous !== undefined) {
+      const stored = await this.#files.readCoaches(teamId);
+      if (stored.isErr()) return err(stored.error);
+      const edit = { field: 'coaches', current: blankToNull(stored.value), value: null, previous: blankToNull(previous) };
+      const unchanged = unlessEditConflict(edit, () => ok(undefined));
+      if (unchanged.isErr()) return err(unchanged.error);
+    }
+
+    const saved = await this.#retryOnConflict(async () => {
+      const loaded = await this.#repository.load(teamId);
+      if (loaded.isErr()) return err(loaded.error);
+      const { team, revision } = loaded.value;
+
+      const removed = team.removeCoaches();
+      if (removed.isErr()) return err(removed.error);
+
+      return this.#repository.save(teamId, team, revision);
+    });
+    if (saved.isErr()) return err(saved.error);
+    const written = await this.#waitFor(teamId, saved.value);
+
+    const fileRemoved = await this.#files.removeCoaches(teamId);
+    if (fileRemoved.isErr()) return err(fileRemoved.error);
+
+    return ok(written);
   }
 
   /** Schreibt erst die Bilder, dann das Event. */
-  uploadCrest(teamId: TeamId, crest: ImagePair): ResultAsync<TeamWritten, TeamWriteError> {
-    return this.#retryOnConflict(() =>
-      this.#repository.load(teamId).andThen(({ team, revision }) =>
-        team
-          .uploadCrest()
-          .asyncAndThen(() => this.#files.writeCrest(teamId, crest))
-          .andThen(() => this.#repository.save(teamId, team, revision)),
-      ),
-    ).map((revision) => this.#waitFor(teamId, revision));
+  async uploadCrest(teamId: TeamId, crest: ImagePair): Promise<Result<TeamWritten, TeamWriteError>> {
+    const saved = await this.#retryOnConflict(async () => {
+      const loaded = await this.#repository.load(teamId);
+      if (loaded.isErr()) return err(loaded.error);
+      const { team, revision } = loaded.value;
+
+      const uploaded = team.uploadCrest();
+      if (uploaded.isErr()) return err(uploaded.error);
+
+      const written = await this.#files.writeCrest(teamId, crest);
+      if (written.isErr()) return err(written.error);
+
+      return this.#repository.save(teamId, team, revision);
+    });
+    if (saved.isErr()) return err(saved.error);
+
+    return ok(await this.#waitFor(teamId, saved.value));
   }
 
   /** Schreibt erst das Event, dann löscht er die Bilder. */
-  removeCrest(teamId: TeamId): ResultAsync<TeamWritten, TeamWriteError> {
-    return this.#retryOnConflict(() =>
-      this.#repository
-        .load(teamId)
-        .andThen(({ team, revision }) => team.removeCrest().asyncAndThen(() => this.#repository.save(teamId, team, revision))),
-    )
-      .map((revision) => this.#waitFor(teamId, revision))
-      .andThen((written) => this.#files.removeCrest(teamId).map(() => written));
+  async removeCrest(teamId: TeamId): Promise<Result<TeamWritten, TeamWriteError>> {
+    const saved = await this.#retryOnConflict(async () => {
+      const loaded = await this.#repository.load(teamId);
+      if (loaded.isErr()) return err(loaded.error);
+      const { team, revision } = loaded.value;
+
+      const removed = team.removeCrest();
+      if (removed.isErr()) return err(removed.error);
+
+      return this.#repository.save(teamId, team, revision);
+    });
+    if (saved.isErr()) return err(saved.error);
+    const written = await this.#waitFor(teamId, saved.value);
+
+    const filesRemoved = await this.#files.removeCrest(teamId);
+    if (filesRemoved.isErr()) return err(filesRemoved.error);
+
+    return ok(written);
   }
 
   /**
    * Löscht das Team und danach seine Dateien (4.5.2). Das letzte nicht gelöschte Team bleibt.
    * Ein bereits gelöschtes Team erneut zu löschen ändert nichts.
    */
-  deleteTeam(teamId: TeamId): ResultAsync<TeamWritten, TeamWriteError> {
+  async deleteTeam(teamId: TeamId): Promise<Result<TeamWritten, TeamWriteError>> {
     const othersRemain = this.#overview.activeTeams().some((team) => team.teamId !== teamId);
-    if (!othersRemain) return errAsync({ type: 'LastTeam' });
-    return this.#retryOnConflict(() =>
-      this.#repository
-        .load(teamId)
-        .andThen(({ team, revision }) => team.delete().asyncAndThen(() => this.#repository.save(teamId, team, revision))),
-    )
-      .map((revision) => this.#waitFor(teamId, revision))
-      .andThen((written) => this.#files.removeTeam(teamId).map(() => written));
+    if (!othersRemain) return err({ type: 'LastTeam' });
+
+    const saved = await this.#retryOnConflict(async () => {
+      const loaded = await this.#repository.load(teamId);
+      if (loaded.isErr()) return err(loaded.error);
+      const { team, revision } = loaded.value;
+
+      const deleted = team.delete();
+      if (deleted.isErr()) return err(deleted.error);
+
+      return this.#repository.save(teamId, team, revision);
+    });
+    if (saved.isErr()) return err(saved.error);
+    const written = await this.#waitFor(teamId, saved.value);
+
+    const filesRemoved = await this.#files.removeTeam(teamId);
+    if (filesRemoved.isErr()) return err(filesRemoved.error);
+
+    return ok(written);
   }
 
   /** Das Team aus der Team-Übersicht, solange es besteht und nicht gelöscht ist. */
@@ -302,8 +363,10 @@ export class TeamService {
   }
 
   /** Wiederholt einen Schreibversuch einmal, wenn ein anderer Trainer dazwischen gespeichert hat. */
-  #retryOnConflict(attempt: () => ResultAsync<Revision, TeamWriteError>): ResultAsync<Revision, TeamWriteError> {
-    return attempt().orElse((error) => (error.type === 'ConcurrencyConflict' ? attempt() : errAsync(error)));
+  async #retryOnConflict(attempt: () => Promise<Result<Revision, TeamWriteError>>): Promise<Result<Revision, TeamWriteError>> {
+    const first = await attempt();
+    if (first.isErr() && first.error.type === 'ConcurrencyConflict') return attempt();
+    return first;
   }
 
   async #waitFor(teamId: TeamId, revision: Revision): Promise<TeamWritten> {

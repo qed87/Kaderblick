@@ -45,18 +45,19 @@ export class PlayerFiles {
   }
 
   /** `null`, wenn das Profil fehlt, z. B. weil der Spieler gelöscht wurde. */
-  readProfile(playerId: PlayerId): ResultAsync<PlayerProfile | null, PlayerFilesError> {
-    return this.#store.read(profilePath(playerId)).andThen((content) => {
-      if (content === null) return ok(null);
-      const invalid = { type: 'InvalidProfile', playerId } as const;
-      return Result.fromThrowable(
-        (): unknown => JSON.parse(content.toString('utf8')),
-        () => invalid,
-      )().andThen((json) => {
-        const parsed = playerProfileSchema.safeParse(json);
-        return parsed.success ? ok(parsed.data) : err(invalid);
-      });
-    });
+  async readProfile(playerId: PlayerId): Promise<Result<PlayerProfile | null, PlayerFilesError>> {
+    const content = await this.#store.read(profilePath(playerId));
+    if (content.isErr()) return err(content.error);
+    if (content.value === null) return ok(null);
+
+    const invalid = { type: 'InvalidProfile', playerId } as const;
+    const text = content.value.toString('utf8');
+    const json = Result.fromThrowable((): unknown => JSON.parse(text), () => invalid)();
+    if (json.isErr()) return err(json.error);
+
+    const parsed = playerProfileSchema.safeParse(json.value);
+    if (!parsed.success) return err(invalid);
+    return ok(parsed.data);
   }
 
   /** Eingerückt, damit der Betreiber Profile bei einer Löschanfrage durchsuchen kann (8.4). */

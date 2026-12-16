@@ -77,8 +77,8 @@ describe('PlayerFiles', () => {
     assert.equal((await files.readPhoto(PLAYER, 'original'))._unsafeUnwrap(), null);
   });
 
-  it('weist eine ID ab, die keine UUID ist', () => {
-    assert.throws(() => new PlayerFiles(store).readProfile('../trainer'));
+  it('weist eine ID ab, die keine UUID ist', async () => {
+    await assert.rejects(new PlayerFiles(store).readProfile('../trainer'));
   });
 });
 

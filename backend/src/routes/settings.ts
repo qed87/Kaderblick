@@ -31,11 +31,11 @@ const settingsRoutes: FastifyPluginAsyncZod<SettingsRoutesOptions> = async (fast
         response: { 200: trainerSettingsSchema, 401: problemDetailsSchema, 500: problemDetailsSchema },
       },
     },
-    async (request, reply) =>
-      opts.settings.read(request.trainer.trainerId).match(
-        (settings) => settings,
-        (error) => sendSettingsError(request, reply, error),
-      ),
+    async (request, reply) => {
+      const settings = await opts.settings.read(request.trainer.trainerId);
+      if (settings.isErr()) return sendSettingsError(request, reply, settings.error);
+      return settings.value;
+    },
   );
 
   fastify.patch(
@@ -53,11 +53,11 @@ const settingsRoutes: FastifyPluginAsyncZod<SettingsRoutesOptions> = async (fast
         },
       },
     },
-    async (request, reply) =>
-      opts.settings.change(request.trainer.trainerId, request.body).match(
-        (settings) => settings,
-        (error) => sendSettingsError(request, reply, error),
-      ),
+    async (request, reply) => {
+      const settings = await opts.settings.change(request.trainer.trainerId, request.body);
+      if (settings.isErr()) return sendSettingsError(request, reply, settings.error);
+      return settings.value;
+    },
   );
 };
 

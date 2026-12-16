@@ -10,15 +10,15 @@ const packageJsonSchema = z.object({ version: z.string().min(1) });
 export type VersionError = { type: 'VersionUnreadable'; message: string };
 
 export function parseVersion(content: string): Result<string, VersionError> {
-  return Result.fromThrowable(
+  const json = Result.fromThrowable(
     (): unknown => JSON.parse(content),
     (): VersionError => ({ type: 'VersionUnreadable', message: 'package.json enthält kein gültiges JSON.' }),
-  )().andThen((json): Result<string, VersionError> => {
-    const parsed = packageJsonSchema.safeParse(json);
-    return parsed.success
-      ? ok(parsed.data.version)
-      : err({ type: 'VersionUnreadable', message: 'package.json enthält keine Version.' });
-  });
+  )();
+  if (json.isErr()) return err(json.error);
+
+  const parsed = packageJsonSchema.safeParse(json.value);
+  if (!parsed.success) return err({ type: 'VersionUnreadable', message: 'package.json enthält keine Version.' });
+  return ok(parsed.data.version);
 }
 
 export function loadVersion(file: URL = PACKAGE_JSON): ResultAsync<string, VersionError> {

@@ -4,13 +4,10 @@ import { describeConfigError, loadConfig } from './config.ts';
 import configPlugin from './plugins/config.ts';
 import { loadVersion } from './version.ts';
 
-const config = await loadConfig(process.env).match(
-  (loaded) => loaded,
-  (error) => {
-    // Ohne gültige Konfiguration gibt es noch keinen Logger; der Start bricht hier ab.
-    throw new Error(describeConfigError(error));
-  },
-);
+const loadedConfig = await loadConfig(process.env);
+// Ohne gültige Konfiguration gibt es noch keinen Logger; der Start bricht hier ab.
+if (loadedConfig.isErr()) throw new Error(describeConfigError(loadedConfig.error));
+const config = loadedConfig.value;
 
 const version = await loadVersion().match(
   (loaded) => loaded,

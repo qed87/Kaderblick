@@ -76,13 +76,17 @@ export class Team {
   private constructor() {}
 
   static create(input: CreateTeam): Result<Team, DomainError> {
-    return validName(input.name).andThen((name) =>
-      validSeason(input.season).map((season) => {
-        const team = new Team();
-        team.#raise({ type: 'TeamCreated', data: { teamId: input.teamId, name, season, tier: input.tier } });
-        return team;
-      }),
-    );
+    const name = validName(input.name);
+    if (name.isErr()) return err(name.error);
+    const season = validSeason(input.season);
+    if (season.isErr()) return err(season.error);
+
+    const team = new Team();
+    team.#raise({
+      type: 'TeamCreated',
+      data: { teamId: input.teamId, name: name.value, season: season.value, tier: input.tier },
+    });
+    return ok(team);
   }
 
   /** Baut ein Team aus den Events seines Streams auf. Der Stream beginnt immer mit `TeamCreated`. */
@@ -107,35 +111,40 @@ export class Team {
   rename(name: string, previous?: string): Result<void, DomainError> {
     // Verglichen wird der Name, wie er gespeichert würde: ohne Leerzeichen am Rand.
     const edit = { field: 'name', current: this.#state.name, value: name.trim(), previous };
-    return this.#ensureNotDeleted().andThen(() =>
-      unlessEditConflict(edit, () =>
-        validName(name).map((trimmed) => {
-          if (trimmed !== this.#state.name) this.#raise({ type: 'TeamRenamed', data: { name: trimmed } });
-        }),
-      ),
-    );
+    const notDeleted = this.#ensureNotDeleted();
+    if (notDeleted.isErr()) return notDeleted;
+
+    return unlessEditConflict(edit, () => {
+      const trimmed = validName(name);
+      if (trimmed.isErr()) return err(trimmed.error);
+      if (trimmed.value !== this.#state.name) this.#raise({ type: 'TeamRenamed', data: { name: trimmed.value } });
+      return ok(undefined);
+    });
   }
 
   changeSeason(season: string, previous?: string): Result<void, DomainError> {
     const edit = { field: 'season', current: this.#state.season, value: season, previous };
-    return this.#ensureNotDeleted().andThen(() =>
-      unlessEditConflict(edit, () =>
-        validSeason(season).map((valid) => {
-          if (valid !== this.#state.season) this.#raise({ type: 'SeasonChanged', data: { season: valid } });
-        }),
-      ),
-    );
+    const notDeleted = this.#ensureNotDeleted();
+    if (notDeleted.isErr()) return notDeleted;
+
+    return unlessEditConflict(edit, () => {
+      const valid = validSeason(season);
+      if (valid.isErr()) return err(valid.error);
+      if (valid.value !== this.#state.season) this.#raise({ type: 'SeasonChanged', data: { season: valid.value } });
+      return ok(undefined);
+    });
   }
 
   /** `null` entfernt die Spielklasse. */
   changeTier(tier: string | null, previous?: string | null): Result<void, DomainError> {
     const edit = { field: 'tier', current: this.#state.tier, value: tier, previous };
-    return this.#ensureNotDeleted().andThen(() =>
-      unlessEditConflict(edit, () => {
-        if (tier !== this.#state.tier) this.#raise({ type: 'TierChanged', data: { tier } });
-        return ok(undefined);
-      }),
-    );
+    const notDeleted = this.#ensureNotDeleted();
+    if (notDeleted.isErr()) return notDeleted;
+
+    return unlessEditConflict(edit, () => {
+      if (tier !== this.#state.tier) this.#raise({ type: 'TierChanged', data: { tier } });
+      return ok(undefined);
+    });
   }
 
   /** Das Bild liegt als Datei vor; jedes Hochladen ist eine Änderung. */
@@ -173,22 +182,19 @@ export class Team {
   // 5.3.2 Kader
 
   addPlayer(input: AddPlayer): Result<void, DomainError> {
-    return this.#ensureNotDeleted()
-      .andThen(() =>
-        this.#state.squad.has(input.playerId)
-          ? err({ type: 'PlayerAlreadyInSquad', playerId: input.playerId } as const)
-          : ok(undefined),
-      )
-      .map(() => {
-        this.#raise({
-          type: 'PlayerAddedToSquad',
-          data: {
-            playerId: input.playerId,
-            shirtNumber: input.shirtNumber ?? null,
-            position: input.position ?? null,
-          },
-        });
-      });
+    const notDeleted = this.#ensureNotDeleted();
+    if (notDeleted.isErr()) return notDeleted;
+    if (this.#state.squad.has(input.playerId)) return err({ type: 'PlayerAlreadyInSquad', playerId: input.playerId });
+
+    this.#raise({
+      type: 'PlayerAddedToSquad',
+      data: {
+        playerId: input.playerId,
+        shirtNumber: input.shirtNumber ?? null,
+        position: input.position ?? null,
+      },
+    });
+    return ok(undefined);
   }
 
   assignShirtNumber(playerId: PlayerId, number: number, previous?: number | null): Result<void, DomainError> {
@@ -563,9 +569,15 @@ export class Team {
     edit: (rating: R) => FieldEdit<T>,
     change: (rating: R) => Result<void, DomainError>,
   ): Result<void, DomainError> {
-    return Result.combine([rating, this.#squadPlayer(playerId)]).andThen(([found, player]) =>
-      unlessEditConflict(edit(found), () => this.#ensureActive(playerId, player).andThen(() => change(found))),
-    );
+    const checked = Result.combine([rating, this.#squadPlayer(playerId)]);
+    if (checked.isErr()) return err(checked.error);
+    const [found, player] = checked.value;
+
+    return unlessEditConflict(edit(found), () => {
+      const active = this.#ensureActive(playerId, player);
+      if (active.isErr()) return active;
+      return change(found);
+    });
   }
 
   // Prüfungen
@@ -577,10 +589,11 @@ export class Team {
 
   /** Regel 3: Nur Kaderspieler können bearbeitet werden. */
   #squadPlayer(playerId: PlayerId): Result<SquadPlayer, DomainError> {
-    return this.#ensureNotDeleted().andThen(() => {
-      const player = this.#state.squad.get(playerId);
-      return player ? ok(player) : err({ type: 'PlayerNotInSquad', playerId } as const);
-    });
+    const notDeleted = this.#ensureNotDeleted();
+    if (notDeleted.isErr()) return err(notDeleted.error);
+    const player = this.#state.squad.get(playerId);
+    if (!player) return err({ type: 'PlayerNotInSquad', playerId });
+    return ok(player);
   }
 
   /** Regel 4: Nur aktive Kaderspieler können bewertet werden. */
@@ -595,37 +608,35 @@ export class Team {
 
   /** Regel 5: Eine Termin-ID ist unter den bestehenden Terminen eindeutig. */
   #ensureIdFree(appointmentId: AppointmentId): Result<void, DomainError> {
-    return this.#ensureNotDeleted().andThen(() =>
-      this.#state.appointments.has(appointmentId)
-        ? err({ type: 'IdAlreadyUsed', appointmentId } as const)
-        : ok(undefined),
-    );
+    const notDeleted = this.#ensureNotDeleted();
+    if (notDeleted.isErr()) return notDeleted;
+    if (this.#state.appointments.has(appointmentId)) return err({ type: 'IdAlreadyUsed', appointmentId });
+    return ok(undefined);
   }
 
   /** Regel 5: Nur bestehende Termine können geändert werden. */
   #appointment(appointmentId: AppointmentId): Result<Match | Training, DomainError> {
-    return this.#ensureNotDeleted().andThen(() => {
-      const appointment = this.#state.appointments.get(appointmentId);
-      return appointment ? ok(appointment) : err({ type: 'AppointmentNotFound', appointmentId } as const);
-    });
+    const notDeleted = this.#ensureNotDeleted();
+    if (notDeleted.isErr()) return err(notDeleted.error);
+    const appointment = this.#state.appointments.get(appointmentId);
+    if (!appointment) return err({ type: 'AppointmentNotFound', appointmentId });
+    return ok(appointment);
   }
 
   /** Spieltag-Methoden lehnen die ID eines Trainings wie eine unbekannte ID ab (5.3.4). */
   #match(matchId: AppointmentId): Result<Match, DomainError> {
-    return this.#appointment(matchId).andThen((appointment) =>
-      appointment instanceof Match
-        ? ok(appointment)
-        : err({ type: 'AppointmentNotFound', appointmentId: matchId } as const),
-    );
+    const appointment = this.#appointment(matchId);
+    if (appointment.isErr()) return err(appointment.error);
+    if (!(appointment.value instanceof Match)) return err({ type: 'AppointmentNotFound', appointmentId: matchId });
+    return ok(appointment.value);
   }
 
   /** Trainings-Methoden lehnen die ID eines Spieltags wie eine unbekannte ID ab (5.3.5). */
   #training(trainingId: AppointmentId): Result<Training, DomainError> {
-    return this.#appointment(trainingId).andThen((appointment) =>
-      appointment instanceof Training
-        ? ok(appointment)
-        : err({ type: 'AppointmentNotFound', appointmentId: trainingId } as const),
-    );
+    const appointment = this.#appointment(trainingId);
+    if (appointment.isErr()) return err(appointment.error);
+    if (!(appointment.value instanceof Training)) return err({ type: 'AppointmentNotFound', appointmentId: trainingId });
+    return ok(appointment.value);
   }
 
   // Events
