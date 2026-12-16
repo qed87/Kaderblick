@@ -1,8 +1,9 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { INTERNAL_ERROR, type ProblemDetails, sendProblem } from '../plugins/errorHandler.ts';
 import type { GlobalPosition } from '../projections/projection.ts';
+import type { ImageError } from '../repositories/jpeg.ts';
 import type { Revision } from '../repositories/teamRepository.ts';
-import type { TeamWriteError, TeamWritten } from '../services/teamService.ts';
+import type { TeamServiceError, TeamWritten } from '../services/teamService.ts';
 
 /** Die Revision eines Teams als `ETag`, in Anführungszeichen (6.1.4). */
 export function revisionTag(revision: Revision): string {
@@ -51,14 +52,23 @@ function problem(type: string, status: number, title: string, detail: string): P
   return { type, status, title, detail };
 }
 
+/** Fehler eines Team-Vorgangs, auch ein ungültiges Bild, das die Route vor dem Service erkennt. */
+export type TeamProblemSource = TeamServiceError | ImageError;
+
 /** Fachliche Fehler und Fehler des Repositorys als Problem Details (5.3.9). Ohne personenbezogene Daten. */
-export function teamProblem(error: TeamWriteError): ProblemDetails | undefined {
+export function teamProblem(error: TeamProblemSource): ProblemDetails | undefined {
   switch (error.type) {
     case 'TeamDeleted':
       return problem('TeamDeleted', 404, 'Das Team wurde gelöscht.', 'Das Team wurde gelöscht.');
     case 'TeamNotFound':
     case 'StreamDeleted':
       return problem('TeamNotFound', 404, 'Das Team existiert nicht.', `Team ${error.teamId} existiert nicht.`);
+    case 'CrestNotFound':
+      return problem('CrestNotFound', 404, 'Das Team hat kein Wappen.', 'Für das Team ist kein Wappen gespeichert.');
+    case 'NotJpeg':
+      return problem('UnsupportedMediaType', 415, 'Das Bild ist kein JPEG.', 'Das Bild muss ein JPEG-Bild sein.');
+    case 'ImageTooLarge':
+      return problem('PayloadTooLarge', 413, 'Das Bild ist zu groß.', 'Das Bild darf höchstens 5 MB groß sein.');
     case 'InvalidName':
       return problem('InvalidName', 422, 'Der Name ist ungültig.', 'Der Name darf nicht leer sein.');
     case 'InvalidSeason':
@@ -128,7 +138,7 @@ export function teamProblem(error: TeamWriteError): ProblemDetails | undefined {
  * Sendet den Fehler eines Team-Vorgangs. Fehler des Event Stores und der Dateiablage sind nicht
  * fachlich: Sie werden protokolliert und ohne Details als `500` gemeldet.
  */
-export function sendTeamError(request: FastifyRequest, reply: FastifyReply, error: TeamWriteError): FastifyReply {
+export function sendTeamError(request: FastifyRequest, reply: FastifyReply, error: TeamProblemSource): FastifyReply {
   const known = teamProblem(error);
   if (known) return sendProblem(reply, known);
   request.log.error({ error }, 'Fehler beim Zugriff auf Event Store oder Dateiablage');

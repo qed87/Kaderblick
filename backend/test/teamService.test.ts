@@ -4,6 +4,7 @@ import { errAsync, okAsync, type ResultAsync } from 'neverthrow';
 import { Team } from '../src/domain/team.ts';
 import { ReadModels } from '../src/projections/readModels.ts';
 import type { FileStore } from '../src/repositories/fileStore.ts';
+import { type ImagePair, parseImagePair } from '../src/repositories/jpeg.ts';
 import { TeamFiles } from '../src/repositories/teamFiles.ts';
 import type { Revision, TeamRepositoryError } from '../src/repositories/teamRepository.ts';
 import type { TeamId, TrainerId } from '../src/schemas/ids.ts';
@@ -13,6 +14,10 @@ import { InMemoryFileStore } from './helpers/inMemoryFileStore.ts';
 import { InMemoryTeamRepository, type OnSaved } from './helpers/inMemoryTeamRepository.ts';
 
 const TRAINER = 'max.muster@example.org';
+const CREST: ImagePair = parseImagePair(
+  Buffer.from([0xff, 0xd8, 0xff, 0x01]),
+  Buffer.from([0xff, 0xd8, 0xff, 0x02]),
+)._unsafeUnwrap();
 const RECORDED_AT = new Date('2026-12-01T00:00:00Z');
 
 /**
@@ -256,6 +261,28 @@ describe('TeamService.createTeam', () => {
     assert.deepEqual(fx.activated, [[TRAINER, 1]]);
   });
 
+  it('speichert das Wappen nach dem Anlegen', async () => {
+    const fx = fixture();
+
+    const created = (await fx.service.createTeam(TRAINER, U19, CREST))._unsafeUnwrap();
+
+    assert.deepEqual(created.warnings, []);
+    assert.equal(fx.readModels.teamSummary(1)?.hasCrest, true);
+    assert.deepEqual((await fx.files.readCrest(1, 'cropped'))._unsafeUnwrap(), CREST.cropped);
+  });
+
+  it('legt das Team an, auch wenn Wappen und Trainerangabe nicht gespeichert werden können', async () => {
+    const fx = fixture({ store: new FailingFileStore('write') });
+
+    const created = (await fx.service.createTeam(TRAINER, { ...U19, coaches: 'Max Muster' }, CREST))._unsafeUnwrap();
+
+    assert.deepEqual(
+      created.warnings.map(({ part }) => part),
+      ['crest', 'coaches'],
+    );
+    assert.equal(fx.readModels.teamSummary(1)?.hasCrest, false);
+  });
+
   it('legt das Team an, auch wenn es nicht aktiv gesetzt werden kann', async () => {
     const created = (await fixture({ activationFails: true }).service.createTeam(TRAINER, U19))._unsafeUnwrap();
 
@@ -313,6 +340,69 @@ describe('TeamService: Trainerangabe', () => {
       assert.equal((await fx.files.readCoaches(7))._unsafeUnwrap(), '');
     });
   }
+});
+
+describe('TeamService: Wappen', () => {
+  it('schreibt die Bilder und das Event', async () => {
+    const fx = fixture();
+    await seed(fx, 7);
+
+    const written = await fx.service.uploadCrest(7, CREST);
+
+    assert.deepEqual(written._unsafeUnwrap(), { revision: 1n, projectionPending: false });
+    assert.deepEqual((await fx.service.readCrest(7, 'original'))._unsafeUnwrap(), CREST.original);
+    assert.deepEqual((await fx.service.readCrest(7, 'cropped'))._unsafeUnwrap(), CREST.cropped);
+  });
+
+  it('schreibt für ein gelöschtes oder unbekanntes Team keine Bilder', async () => {
+    const fx = fixture();
+    await seed(fx, 7);
+    await deleteSeeded(fx, 7);
+
+    assert.deepEqual((await fx.service.uploadCrest(7, CREST))._unsafeUnwrapErr(), { type: 'TeamDeleted' });
+    assert.deepEqual((await fx.service.uploadCrest(9, CREST))._unsafeUnwrapErr(), { type: 'TeamNotFound', teamId: 9 });
+    assert.equal((await fx.files.readCrest(7, 'original'))._unsafeUnwrap(), null);
+    assert.equal((await fx.files.readCrest(9, 'original'))._unsafeUnwrap(), null);
+  });
+
+  it('schreibt die Bilder nach einem Konflikt erneut, bevor das Event gespeichert wird', async () => {
+    const fx = fixture({ interruptions: 1 });
+    await seed(fx, 7);
+
+    const written = await fx.service.uploadCrest(7, CREST);
+
+    assert.deepEqual(written._unsafeUnwrap(), { revision: 2n, projectionPending: false });
+    assert.equal(fx.readModels.teamSummary(7)?.hasCrest, true);
+  });
+
+  it('entfernt erst das Event, dann die Bilder', async () => {
+    const fx = fixture();
+    await seed(fx, 7);
+    (await fx.service.uploadCrest(7, CREST))._unsafeUnwrap();
+
+    const written = await fx.service.removeCrest(7);
+
+    assert.deepEqual(written._unsafeUnwrap(), { revision: 2n, projectionPending: false });
+    assert.equal(fx.readModels.teamSummary(7)?.hasCrest, false);
+    assert.deepEqual((await fx.service.readCrest(7, 'cropped'))._unsafeUnwrapErr(), { type: 'CrestNotFound' });
+  });
+
+  it('ändert nichts, wenn das Team kein Wappen hat', async () => {
+    const fx = fixture();
+    await seed(fx, 7);
+
+    assert.deepEqual((await fx.service.removeCrest(7))._unsafeUnwrap(), { revision: 0n, projectionPending: false });
+  });
+
+  it('liest kein Wappen gelöschter und unbekannter Teams', async () => {
+    const fx = fixture();
+    await seed(fx, 7);
+    (await fx.service.uploadCrest(7, CREST))._unsafeUnwrap();
+    await deleteSeeded(fx, 7);
+
+    assert.deepEqual((await fx.service.readCrest(7, 'cropped'))._unsafeUnwrapErr(), { type: 'TeamDeleted' });
+    assert.deepEqual((await fx.service.readCrest(9, 'cropped'))._unsafeUnwrapErr(), { type: 'TeamNotFound', teamId: 9 });
+  });
 });
 
 describe('TeamService.deleteTeam', () => {

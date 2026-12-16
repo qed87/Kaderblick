@@ -4,9 +4,10 @@ import { type DataTable, Given, Then, When } from '@cucumber/cucumber';
 import type { Result } from 'neverthrow';
 import type { DomainError } from '../../src/domain/errors.ts';
 import { Team } from '../../src/domain/team.ts';
+import { type ImagePair, type ImageVariant, MAX_IMAGE_BYTES, parseImagePair } from '../../src/repositories/jpeg.ts';
 import { TeamFiles, teamDir } from '../../src/repositories/teamFiles.ts';
 import type { TeamId } from '../../src/schemas/ids.ts';
-import type { KaderblickWorld } from '../support/world.ts';
+import type { FormPart, KaderblickWorld } from '../support/world.ts';
 
 const TEAMS = '/api/v1/teams';
 
@@ -59,8 +60,51 @@ async function currentRevision(world: KaderblickWorld, teamId: TeamId): Promise<
   return (await world.teamRepository.load(teamId))._unsafeUnwrap().revision;
 }
 
-async function sendNewTeam(world: KaderblickWorld, data: string) {
-  return world.requestMultipart('POST', TEAMS, [{ name: 'data', content: data }]);
+async function sendNewTeam(world: KaderblickWorld, data: string, crest: FormPart[] = []) {
+  return world.requestMultipart('POST', TEAMS, [{ name: 'data', content: data }, ...crest]);
+}
+
+const JPEG_START = [0xff, 0xd8, 0xff, 0xe0];
+const PNG_START = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+/** Ein kleines JPEG; Original und Zuschnitt unterscheiden sich, damit Verwechslungen auffallen. */
+const CREST_IMAGES = {
+  original: Buffer.from([...JPEG_START, 0x01]),
+  cropped: Buffer.from([...JPEG_START, 0x02]),
+} satisfies Record<ImageVariant, Buffer>;
+
+function crestPair(): ImagePair {
+  return parseImagePair(CREST_IMAGES.original, CREST_IMAGES.cropped)._unsafeUnwrap();
+}
+
+function imagePart(name: string, content: Buffer): FormPart {
+  return { name, content, filename: `${name}.jpg`, contentType: 'image/jpeg' };
+}
+
+/** Die Teile eines Wappens; `problem` verändert ein Bild oder lässt es weg. */
+function crestParts(names: Record<ImageVariant, string>, problem?: { variant: ImageVariant; kind: string }): FormPart[] {
+  return (['original', 'cropped'] as const).flatMap((variant) => {
+    if (problem?.variant !== variant) return [imagePart(names[variant], CREST_IMAGES[variant])];
+    switch (problem.kind) {
+      case 'a PNG image':
+        return [imagePart(names[variant], Buffer.from(PNG_START))];
+      case 'larger than 5 MB':
+        return [imagePart(names[variant], Buffer.concat([Buffer.from(JPEG_START), Buffer.alloc(MAX_IMAGE_BYTES)]))];
+      case 'missing':
+        return [];
+      default:
+        throw new Error(`Unbekanntes Problem: ${problem.kind}`);
+    }
+  });
+}
+
+async function uploadCrest(world: KaderblickWorld, teamId: number, problem?: { variant: ImageVariant; kind: string }) {
+  await world.requestMultipart('PUT', `${TEAMS}/${teamId}/crest`, crestParts({ original: 'original', cropped: 'cropped' }, problem));
+}
+
+function variantOf(text: string): ImageVariant {
+  assert.ok(text === 'original' || text === 'cropped', `Unbekannte Variante: ${text}`);
+  return text;
 }
 
 // Vorbedingungen
@@ -92,6 +136,11 @@ Given(
 Given('the coaches of team {int} are {string}', async function (this: KaderblickWorld, teamId: number, coaches: string) {
   (await teamFiles(this).writeCoaches(teamId, coaches))._unsafeUnwrap();
   await changeTeam(this, teamId, (team) => team.changeCoaches());
+});
+
+Given('team {int} has a crest', async function (this: KaderblickWorld, teamId: number) {
+  (await teamFiles(this).writeCrest(teamId, crestPair()))._unsafeUnwrap();
+  await changeTeam(this, teamId, (team) => team.uploadCrest());
 });
 
 Given(
@@ -149,6 +198,36 @@ When(/^the trainer sends the new team (.+)$/, async function (this: KaderblickWo
 
 When('the trainer sends a new team without the data part', async function (this: KaderblickWorld) {
   await this.requestMultipart('POST', TEAMS, [{ name: 'name', content: 'U19' }]);
+});
+
+When(
+  'the trainer creates the team {string} for the season {string} with a crest',
+  async function (this: KaderblickWorld, name: string, season: string) {
+    const crest = crestParts({ original: 'crestOriginal', cropped: 'crestCropped' });
+    await sendNewTeam(this, JSON.stringify({ name, season }), crest);
+  },
+);
+
+When('the trainer uploads a crest for team {int}', async function (this: KaderblickWorld, teamId: number) {
+  await uploadCrest(this, teamId);
+});
+
+When(
+  /^the trainer uploads a crest for team (\d+) whose (original|cropped) image is (.+)$/,
+  async function (this: KaderblickWorld, teamId: string, variant: string, kind: string) {
+    await uploadCrest(this, Number(teamId), { variant: variantOf(variant), kind });
+  },
+);
+
+When(
+  /^the trainer reads the (original|cropped) crest of team (\d+)$/,
+  async function (this: KaderblickWorld, variant: string, teamId: string) {
+    await this.request('GET', `${TEAMS}/${teamId}/crest?variant=${variant}`);
+  },
+);
+
+When('the trainer removes the crest of team {int}', async function (this: KaderblickWorld, teamId: number) {
+  await this.request('DELETE', `${TEAMS}/${teamId}/crest`);
 });
 
 When('the trainer reads team {int}', async function (this: KaderblickWorld, teamId: number) {
@@ -230,3 +309,28 @@ Then(
     assert.equal((await teamFiles(this).readCoaches(teamId))._unsafeUnwrap(), coaches);
   },
 );
+
+Then('the team in the response has a crest', function (this: KaderblickWorld) {
+  assert.equal(this.response.json<{ hasCrest: boolean }>().hasCrest, true);
+});
+
+Then('the team in the response has no crest', function (this: KaderblickWorld) {
+  assert.equal(this.response.json<{ hasCrest: boolean }>().hasCrest, false);
+});
+
+Then('both crest images of team {int} are stored', async function (this: KaderblickWorld, teamId: number) {
+  for (const variant of ['original', 'cropped'] as const) {
+    assert.deepEqual((await teamFiles(this).readCrest(teamId, variant))._unsafeUnwrap(), CREST_IMAGES[variant]);
+  }
+});
+
+Then('team {int} has no crest files', async function (this: KaderblickWorld, teamId: number) {
+  for (const variant of ['original', 'cropped'] as const) {
+    assert.equal((await teamFiles(this).readCrest(teamId, variant))._unsafeUnwrap(), null);
+  }
+});
+
+Then(/^the response is the (original|cropped) crest as JPEG$/, function (this: KaderblickWorld, variant: string) {
+  assert.equal(this.response.headers['content-type'], 'image/jpeg');
+  assert.deepEqual(this.response.rawPayload, CREST_IMAGES[variantOf(variant)]);
+});

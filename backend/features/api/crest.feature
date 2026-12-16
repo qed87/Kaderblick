@@ -1,4 +1,3 @@
-@wip
 Feature: Team crest
   The frontend crops the crest and sends the original and the cropped image as
   JPEG, each up to 5 MB. The backend only checks type and size; it does not edit
@@ -17,7 +16,7 @@ Feature: Team crest
     When the trainer uploads a crest for team 1
     Then the response status is 200
     And the ETag is the revision of team 1
-    And the team has a crest
+    And the team in the response has a crest
     And both crest images of team 1 are stored
 
   Scenario Outline: Reading the crest
@@ -41,14 +40,14 @@ Feature: Team crest
     Then the response status is 204
     And team 1 has no crest files
     When the trainer reads team 1
-    Then the team has no crest
+    Then the team in the response has no crest
 
   Scenario: Creating a team with a crest
     When the trainer creates the team "U17" for the season "2026_27" with a crest
     Then the response status is 201
     And both crest images of team 2 are stored
     When the trainer reads team 2
-    Then the team has a crest
+    Then the team in the response has a crest
 
   Scenario Outline: Only JPEG images up to 5 MB are accepted
     When the trainer uploads a crest for team 1 whose <part> image is <problem>

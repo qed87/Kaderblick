@@ -1238,7 +1238,7 @@ Fehlerantworten enthalten nie personenbezogene Daten, Stacktraces oder interne D
 | `304` | Unverändert (`If-None-Match`) |
 | `400` | `ValidationError`: Eingabe entspricht nicht dem Schema |
 | `401` | `Unauthenticated`: keine gültige Sitzung bzw. falscher Zugangsschlüssel |
-| `404` | Ressource existiert nicht oder ist gelöscht (`TeamNotFound`, `TeamDeleted`, `PlayerNotInSquad`, `AppointmentNotFound`, …) |
+| `404` | Ressource existiert nicht oder ist gelöscht (`TeamNotFound`, `TeamDeleted`, `CrestNotFound`, `PlayerNotInSquad`, `AppointmentNotFound`, …) |
 | `409` | Konflikt (`EditConflict`, `ConcurrencyConflict`, `DuplicateTeam`, `PlayerAlreadyInSquad`, `IdAlreadyUsed`) |
 | `413` | Bild größer als 5 MB |
 | `415` | Bild ist kein JPEG |
@@ -1274,8 +1274,8 @@ Alle Pfade sind relativ zu `/api/v1`. Die genauen Schemas von Anfragen und Antwo
 | `GET` | `/teams/{teamId}` | Teamdaten inkl. Trainerangabe und Kennzahlen | `200` |
 | `PATCH` | `/teams/{teamId}` | ein Feld: `name`, `season`, `tier`, `coaches` ([4.5.2](#452-team-bearbeiten-und-löschen)) | `200` |
 | `DELETE` | `/teams/{teamId}` | Team löschen | `204` |
-| `GET` | `/teams/{teamId}/crest?variant=cropped\|original` | Wappen | `200 image/jpeg`, `404` ohne Wappen |
-| `PUT` | `/teams/{teamId}/crest` | Wappen hochladen | `200` |
+| `GET` | `/teams/{teamId}/crest?variant=cropped\|original` | Wappen | `200 image/jpeg`, `404 CrestNotFound` ohne Wappen |
+| `PUT` | `/teams/{teamId}/crest` | Wappen hochladen, `multipart/form-data` mit den Teilen `original` und `cropped` (JPEG) | `200` Teamdaten |
 | `DELETE` | `/teams/{teamId}/crest` | Wappen entfernen | `204` |
 | `GET` | `/teams/{teamId}/statistics?from=&to=` | Auswertung ([4.4](#44-auswertungen), [4.5.4](#454-saisonbilanz-teilen)) | `200` |
 | `GET` | `/teams/{teamId}/ratings.csv?types=match,training&from=&to=` | CSV-Export ([4.5.3](#453-bewertungen-als-csv-exportieren)) | `200 text/csv` |

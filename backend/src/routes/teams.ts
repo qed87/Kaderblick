@@ -1,11 +1,11 @@
 import multipart from '@fastify/multipart';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
-import { Result, type ResultAsync } from 'neverthrow';
+import { ok, Result, type ResultAsync } from 'neverthrow';
 import { z } from 'zod';
 import { problemDetailsSchema } from '../plugins/errorHandler.ts';
 import type { Projection } from '../projections/projection.ts';
 import type { ReadModels } from '../projections/readModels.ts';
-import { MAX_IMAGE_BYTES } from '../repositories/jpeg.ts';
+import { type ImageVariant, MAX_IMAGE_BYTES, parseImagePair } from '../repositories/jpeg.ts';
 import { seasonFormatSchema } from '../schemas/fieldValues.ts';
 import { teamIdSchema } from '../schemas/ids.ts';
 import type { TeamService, TeamWriteError, TeamWritten } from '../services/teamService.ts';
@@ -24,6 +24,9 @@ const newTeamSchema = z.strictObject({
   coaches: coachesSchema.default(null),
 });
 
+/**
+ * Result.fromThrowable() returns a lambda expression that Returns a Result-Object.
+ */
 const parseJson = Result.fromThrowable((text: string): unknown => JSON.parse(text));
 
 /** Der Teil `data` eines `multipart/form-data`-Requests: JSON als Text. */
@@ -37,7 +40,26 @@ const jsonPartSchema = z.string().transform((text, ctx) =>
   ),
 );
 
-const createTeamBodySchema = z.object({ data: jsonPartSchema.pipe(newTeamSchema) });
+/**
+ * Ein Bild als Datei-Teil. Ob es ein JPEG ist, prüft die Route danach am Inhalt (`415`); zu große
+ * Dateien lehnt schon das Multipart-Plugin ab (`413`).
+ */
+const imagePartSchema = z.instanceof(Buffer).meta({ type: 'string', format: 'binary' });
+
+const createTeamBodySchema = z
+  .object({
+    data: jsonPartSchema.pipe(newTeamSchema),
+    crestOriginal: imagePartSchema.optional(),
+    crestCropped: imagePartSchema.optional(),
+  })
+  .refine((body) => (body.crestOriginal === undefined) === (body.crestCropped === undefined), {
+    message: 'Original und Zuschnitt des Wappens werden nur zusammen geschickt.',
+    path: ['crestCropped'],
+  });
+
+const crestBodySchema = z.object({ original: imagePartSchema, cropped: imagePartSchema });
+
+const crestQuerySchema = z.object({ variant: z.enum(['cropped', 'original'] satisfies ImageVariant[]) });
 
 /** Ein Feld je Anfrage, mit dem zuletzt gesehenen Wert (6.1.3). */
 const teamChangeSchema = z.discriminatedUnion('field', [
@@ -68,7 +90,7 @@ const teamDetailSchema = teamListEntrySchema.extend({
 const createdTeamSchema = z.object({
   teamId: teamIdSchema,
   /** Teile, die nach dem Anlegen nicht gespeichert werden konnten (4.5.1). */
-  warnings: z.array(z.enum(['coaches', 'activeTeam'])).optional(),
+  warnings: z.array(z.enum(['crest', 'coaches', 'activeTeam'])).optional(),
 });
 
 function changeField(teams: TeamService, teamId: number, change: TeamChange): ResultAsync<TeamWritten, TeamWriteError> {
@@ -101,6 +123,8 @@ const errors = {
   500: problemDetailsSchema,
 };
 
+const imageErrors = { 413: problemDetailsSchema, 415: problemDetailsSchema };
+
 /** Teams anlegen, lesen, ändern und löschen (6.2.2). */
 const teamRoutes: FastifyPluginAsyncZod<TeamRoutesOptions> = async (fastify, opts) => {
   await fastify.register(multipart, { attachFieldsToBody: 'keyValues', limits: { fileSize: MAX_IMAGE_BYTES } });
@@ -124,14 +148,17 @@ const teamRoutes: FastifyPluginAsyncZod<TeamRoutesOptions> = async (fastify, opt
     {
       schema: {
         summary: 'Team anlegen',
-        description: '`multipart/form-data` mit dem Teil `data` (JSON).',
+        description:
+          '`multipart/form-data` mit dem Teil `data` (JSON) und optional dem Wappen als `crestOriginal` und `crestCropped` (JPEG).',
         consumes: ['multipart/form-data'],
         body: createTeamBodySchema,
-        response: { 201: createdTeamSchema, ...errors },
+        response: { 201: createdTeamSchema, ...errors, ...imageErrors },
       },
     },
-    async (request, reply) =>
-      opts.teams.createTeam(request.trainer.trainerId, request.body.data).match(
+    async (request, reply) => {
+      const { data, crestOriginal, crestCropped } = request.body;
+      const crest = crestOriginal && crestCropped ? parseImagePair(crestOriginal, crestCropped) : ok(undefined);
+      return crest.asyncAndThen((images) => opts.teams.createTeam(request.trainer.trainerId, data, images)).match(
         ({ teamId, written, warnings }) => {
           for (const { part, error } of warnings) {
             request.log.error({ error, part }, 'Team angelegt, ein Teil konnte nicht gespeichert werden');
@@ -141,7 +168,8 @@ const teamRoutes: FastifyPluginAsyncZod<TeamRoutesOptions> = async (fastify, opt
           return warnings.length === 0 ? { teamId } : { teamId, warnings: warnings.map(({ part }) => part) };
         },
         (error) => sendTeamError(request, reply, error),
-      ),
+      );
+    },
   );
 
   fastify.get(
@@ -195,6 +223,67 @@ const teamRoutes: FastifyPluginAsyncZod<TeamRoutesOptions> = async (fastify, opt
     },
     async (request, reply) =>
       opts.teams.deleteTeam(request.params.teamId).match(
+        () => reply.code(204).send(null),
+        (error) => sendTeamError(request, reply, error),
+      ),
+  );
+
+  fastify.get(
+    '/teams/:teamId/crest',
+    {
+      schema: {
+        summary: 'Wappen als JPEG, zugeschnitten oder im Original',
+        params: teamParamsSchema,
+        querystring: crestQuerySchema,
+        produces: ['image/jpeg'],
+        response: { 200: imagePartSchema, ...errors },
+      },
+    },
+    async (request, reply) =>
+      opts.teams.readCrest(request.params.teamId, request.query.variant).match(
+        (image) => reply.type('image/jpeg').send(image),
+        (error) => sendTeamError(request, reply, error),
+      ),
+  );
+
+  fastify.put(
+    '/teams/:teamId/crest',
+    {
+      schema: {
+        summary: 'Wappen hochladen',
+        description: '`multipart/form-data` mit den Teilen `original` und `cropped` (JPEG, je bis 5 MB).',
+        consumes: ['multipart/form-data'],
+        params: teamParamsSchema,
+        body: crestBodySchema,
+        response: { 200: teamDetailSchema, ...errors, ...imageErrors },
+      },
+    },
+    async (request, reply) => {
+      const { teamId } = request.params;
+      return parseImagePair(request.body.original, request.body.cropped)
+        .asyncAndThen((crest) => opts.teams.uploadCrest(teamId, crest))
+        .andThen((written) => opts.teams.readTeam(teamId).map(({ team }) => ({ written, team })))
+        .match(
+          ({ written, team }) => {
+            setWritten(reply, written);
+            return team;
+          },
+          (error) => sendTeamError(request, reply, error),
+        );
+    },
+  );
+
+  fastify.delete(
+    '/teams/:teamId/crest',
+    {
+      schema: {
+        summary: 'Wappen entfernen',
+        params: teamParamsSchema,
+        response: { 204: z.null(), ...errors },
+      },
+    },
+    async (request, reply) =>
+      opts.teams.removeCrest(request.params.teamId).match(
         () => reply.code(204).send(null),
         (error) => sendTeamError(request, reply, error),
       ),

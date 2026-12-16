@@ -35,14 +35,26 @@ async function loggedIn(fileStore: FileStore = new InMemoryFileStore()) {
   return { app, cookies };
 }
 
-function newTeamRequest(data: string) {
+/** Der Teil `data` und optional Bilder als Datei-Teile. */
+function newTeamRequest(data: string, images: Record<string, Buffer> = {}) {
+  const imageParts = Object.entries(images).flatMap(([name, content]) => [
+    Buffer.from(`--${BOUNDARY}\r\nContent-Disposition: form-data; name="${name}"; filename="${name}.jpg"\r\n\r\n`),
+    content,
+    Buffer.from('\r\n'),
+  ]);
   return {
     method: 'POST' as const,
     url: '/api/v1/teams',
     headers: { 'content-type': `multipart/form-data; boundary=${BOUNDARY}` },
-    payload: `--${BOUNDARY}\r\nContent-Disposition: form-data; name="data"\r\n\r\n${data}\r\n--${BOUNDARY}--\r\n`,
+    payload: Buffer.concat([
+      Buffer.from(`--${BOUNDARY}\r\nContent-Disposition: form-data; name="data"\r\n\r\n${data}\r\n`),
+      ...imageParts,
+      Buffer.from(`--${BOUNDARY}--\r\n`),
+    ]),
   };
 }
+
+const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0]);
 
 describe('POST /teams', () => {
   it('legt das Team an und nennt die Teile, die nicht gespeichert werden konnten', async () => {
@@ -69,6 +81,43 @@ describe('POST /teams', () => {
 
     assert.equal(response.statusCode, 400);
     assert.equal(response.json<{ type: string }>().type, 'ValidationError');
+  });
+
+  it('lehnt ein Wappen ohne Zuschnitt mit 400 ab und legt kein Team an', async () => {
+    const { app, cookies } = await loggedIn();
+    const data = JSON.stringify({ name: 'U19', season: '2026_27' });
+
+    const response = await app.inject({ ...newTeamRequest(data, { crestOriginal: JPEG }), cookies });
+
+    assert.equal(response.statusCode, 400);
+    assert.deepEqual(
+      response.json<{ errors: { field: string }[] }>().errors.map(({ field }) => field),
+      ['crestCropped'],
+    );
+    assert.equal((await app.inject({ method: 'GET', url: '/api/v1/teams/1', cookies })).statusCode, 404);
+  });
+
+  it('nennt das Wappen, wenn es nach dem Anlegen nicht gespeichert werden konnte', async () => {
+    const { app, cookies } = await loggedIn(new FailingFileStore('write'));
+    const data = JSON.stringify({ name: 'U19', season: '2026_27' });
+
+    const created = await app.inject({ ...newTeamRequest(data, { crestOriginal: JPEG, crestCropped: JPEG }), cookies });
+
+    assert.equal(created.statusCode, 201);
+    assert.deepEqual(created.json(), { teamId: 1, warnings: ['crest', 'activeTeam'] });
+  });
+});
+
+describe('GET /teams/:teamId/crest', () => {
+  it('lehnt eine unbekannte Variante mit 400 ab', async () => {
+    const { app, cookies } = await loggedIn();
+    await app.inject({ ...newTeamRequest(JSON.stringify({ name: 'U19', season: '2026_27' })), cookies });
+
+    for (const query of ['', '?variant=thumbnail']) {
+      const response = await app.inject({ method: 'GET', url: `/api/v1/teams/1/crest${query}`, cookies });
+      assert.equal(response.statusCode, 400);
+      assert.equal(response.json<{ type: string }>().type, 'ValidationError');
+    }
   });
 });
 
