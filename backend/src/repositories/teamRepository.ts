@@ -60,14 +60,16 @@ export function teamFromStoredEvents(
   const [first] = stored;
   const last = stored.at(-1);
   if (!first || !last) return err({ type: 'TeamNotFound', teamId });
-  return Result.combine(stored.map((event) => parseEvent(teamId, event))).andThen((events) =>
-    events[0]?.type === 'TeamCreated'
-      ? ok({ team: Team.fromEvents(events), revision: last.revision })
-      : err({
-          type: 'InvalidEvent',
-          teamId,
-          revision: first.revision,
-          message: 'Der Stream eines Teams muss mit TeamCreated beginnen.',
-        } as const),
-  );
+
+  const events = Result.combine(stored.map((event) => parseEvent(teamId, event)));
+  if (events.isErr()) return err(events.error);
+  if (events.value[0]?.type !== 'TeamCreated') {
+    return err({
+      type: 'InvalidEvent',
+      teamId,
+      revision: first.revision,
+      message: 'Der Stream eines Teams muss mit TeamCreated beginnen.',
+    });
+  }
+  return ok({ team: Team.fromEvents(events.value), revision: last.revision });
 }

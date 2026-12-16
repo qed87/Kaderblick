@@ -1,11 +1,11 @@
 import multipart from '@fastify/multipart';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
-import { ok, Result, type ResultAsync } from 'neverthrow';
+import { Result } from 'neverthrow';
 import { z } from 'zod';
 import { problemDetailsSchema } from '../plugins/errorHandler.ts';
 import type { Projection } from '../projections/projection.ts';
 import type { ReadModels } from '../projections/readModels.ts';
-import { type ImageVariant, MAX_IMAGE_BYTES, parseImagePair } from '../repositories/jpeg.ts';
+import { type ImagePair, type ImageVariant, MAX_IMAGE_BYTES, parseImagePair } from '../repositories/jpeg.ts';
 import { seasonFormatSchema } from '../schemas/fieldValues.ts';
 import { teamIdSchema } from '../schemas/ids.ts';
 import type { TeamService, TeamWriteError, TeamWritten } from '../services/teamService.ts';
@@ -93,7 +93,7 @@ const createdTeamSchema = z.object({
   warnings: z.array(z.enum(['crest', 'coaches', 'activeTeam'])).optional(),
 });
 
-function changeField(teams: TeamService, teamId: number, change: TeamChange): ResultAsync<TeamWritten, TeamWriteError> {
+function changeField(teams: TeamService, teamId: number, change: TeamChange): Promise<Result<TeamWritten, TeamWriteError>> {
   switch (change.field) {
     case 'name':
       return teams.renameTeam(teamId, change.value, change.previous);
@@ -157,18 +157,23 @@ const teamRoutes: FastifyPluginAsyncZod<TeamRoutesOptions> = async (fastify, opt
     },
     async (request, reply) => {
       const { data, crestOriginal, crestCropped } = request.body;
-      const crest = crestOriginal && crestCropped ? parseImagePair(crestOriginal, crestCropped) : ok(undefined);
-      return crest.asyncAndThen((images) => opts.teams.createTeam(request.trainer.trainerId, data, images)).match(
-        ({ teamId, written, warnings }) => {
-          for (const { part, error } of warnings) {
-            request.log.error({ error, part }, 'Team angelegt, ein Teil konnte nicht gespeichert werden');
-          }
-          setWritten(reply, written);
-          void reply.code(201).header('location', `${fastify.prefix}/teams/${teamId}`);
-          return warnings.length === 0 ? { teamId } : { teamId, warnings: warnings.map(({ part }) => part) };
-        },
-        (error) => sendTeamError(request, reply, error),
-      );
+      let crest: ImagePair | undefined;
+      if (crestOriginal && crestCropped) {
+        const parsed = parseImagePair(crestOriginal, crestCropped);
+        if (parsed.isErr()) return sendTeamError(request, reply, parsed.error);
+        crest = parsed.value;
+      }
+
+      const created = await opts.teams.createTeam(request.trainer.trainerId, data, crest);
+      if (created.isErr()) return sendTeamError(request, reply, created.error);
+
+      const { teamId, written, warnings } = created.value;
+      for (const { part, error } of warnings) {
+        request.log.error({ error, part }, 'Team angelegt, ein Teil konnte nicht gespeichert werden');
+      }
+      setWritten(reply, written);
+      void reply.code(201).header('location', `${fastify.prefix}/teams/${teamId}`);
+      return warnings.length === 0 ? { teamId } : { teamId, warnings: warnings.map(({ part }) => part) };
     },
   );
 
@@ -181,11 +186,12 @@ const teamRoutes: FastifyPluginAsyncZod<TeamRoutesOptions> = async (fastify, opt
         response: { 200: teamDetailSchema, 304: z.null(), ...errors },
       },
     },
-    async (request, reply) =>
-      opts.teams.readTeam(request.params.teamId).match(
-        ({ team, revision }) => (replyNotModified(request, reply, revisionTag(revision)) ? reply : team),
-        (error) => sendTeamError(request, reply, error),
-      ),
+    async (request, reply) => {
+      const read = await opts.teams.readTeam(request.params.teamId);
+      if (read.isErr()) return sendTeamError(request, reply, read.error);
+      if (replyNotModified(request, reply, revisionTag(read.value.revision))) return reply;
+      return read.value.team;
+    },
   );
 
   fastify.patch(
@@ -200,15 +206,14 @@ const teamRoutes: FastifyPluginAsyncZod<TeamRoutesOptions> = async (fastify, opt
     },
     async (request, reply) => {
       const { teamId } = request.params;
-      return changeField(opts.teams, teamId, request.body)
-        .andThen((written) => opts.teams.readTeam(teamId).map(({ team }) => ({ written, team })))
-        .match(
-          ({ written, team }) => {
-            setWritten(reply, written);
-            return team;
-          },
-          (error) => sendTeamError(request, reply, error),
-        );
+      const written = await changeField(opts.teams, teamId, request.body);
+      if (written.isErr()) return sendTeamError(request, reply, written.error);
+
+      const read = await opts.teams.readTeam(teamId);
+      if (read.isErr()) return sendTeamError(request, reply, read.error);
+
+      setWritten(reply, written.value);
+      return read.value.team;
     },
   );
 
@@ -221,11 +226,11 @@ const teamRoutes: FastifyPluginAsyncZod<TeamRoutesOptions> = async (fastify, opt
         response: { 204: z.null(), ...errors },
       },
     },
-    async (request, reply) =>
-      opts.teams.deleteTeam(request.params.teamId).match(
-        () => reply.code(204).send(null),
-        (error) => sendTeamError(request, reply, error),
-      ),
+    async (request, reply) => {
+      const deleted = await opts.teams.deleteTeam(request.params.teamId);
+      if (deleted.isErr()) return sendTeamError(request, reply, deleted.error);
+      return reply.code(204).send(null);
+    },
   );
 
   fastify.get(
@@ -239,11 +244,11 @@ const teamRoutes: FastifyPluginAsyncZod<TeamRoutesOptions> = async (fastify, opt
         response: { 200: imagePartSchema, ...errors },
       },
     },
-    async (request, reply) =>
-      opts.teams.readCrest(request.params.teamId, request.query.variant).match(
-        (image) => reply.type('image/jpeg').send(image),
-        (error) => sendTeamError(request, reply, error),
-      ),
+    async (request, reply) => {
+      const image = await opts.teams.readCrest(request.params.teamId, request.query.variant);
+      if (image.isErr()) return sendTeamError(request, reply, image.error);
+      return reply.type('image/jpeg').send(image.value);
+    },
   );
 
   fastify.put(
@@ -260,16 +265,17 @@ const teamRoutes: FastifyPluginAsyncZod<TeamRoutesOptions> = async (fastify, opt
     },
     async (request, reply) => {
       const { teamId } = request.params;
-      return parseImagePair(request.body.original, request.body.cropped)
-        .asyncAndThen((crest) => opts.teams.uploadCrest(teamId, crest))
-        .andThen((written) => opts.teams.readTeam(teamId).map(({ team }) => ({ written, team })))
-        .match(
-          ({ written, team }) => {
-            setWritten(reply, written);
-            return team;
-          },
-          (error) => sendTeamError(request, reply, error),
-        );
+      const crest = parseImagePair(request.body.original, request.body.cropped);
+      if (crest.isErr()) return sendTeamError(request, reply, crest.error);
+
+      const written = await opts.teams.uploadCrest(teamId, crest.value);
+      if (written.isErr()) return sendTeamError(request, reply, written.error);
+
+      const read = await opts.teams.readTeam(teamId);
+      if (read.isErr()) return sendTeamError(request, reply, read.error);
+
+      setWritten(reply, written.value);
+      return read.value.team;
     },
   );
 
@@ -282,11 +288,11 @@ const teamRoutes: FastifyPluginAsyncZod<TeamRoutesOptions> = async (fastify, opt
         response: { 204: z.null(), ...errors },
       },
     },
-    async (request, reply) =>
-      opts.teams.removeCrest(request.params.teamId).match(
-        () => reply.code(204).send(null),
-        (error) => sendTeamError(request, reply, error),
-      ),
+    async (request, reply) => {
+      const removed = await opts.teams.removeCrest(request.params.teamId);
+      if (removed.isErr()) return sendTeamError(request, reply, removed.error);
+      return reply.code(204).send(null);
+    },
   );
 };
 

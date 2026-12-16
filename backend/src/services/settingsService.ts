@@ -1,4 +1,4 @@
-import { err, ok, okAsync, type Result, type ResultAsync } from 'neverthrow';
+import { err, ok, type Result, type ResultAsync } from 'neverthrow';
 import type { ReadModels } from '../projections/readModels.ts';
 import type { FileStoreError } from '../repositories/fileStore.ts';
 import type { TrainerSettings, TrainerSettingsFiles } from '../repositories/trainerSettings.ts';
@@ -43,23 +43,30 @@ export class SettingsService {
   }
 
   /** Liest die Einstellungen; ein fehlendes oder gelöschtes aktives Team wird ersetzt und gespeichert. */
-  read(trainerId: TrainerId): ResultAsync<TrainerSettings, FileStoreError> {
-    return this.#files.read(trainerId).andThen((stored) => {
-      const settings = this.#withExistingActiveTeam(stored);
-      return settings.activeTeamId === stored.activeTeamId
-        ? okAsync(settings)
-        : this.#files.write(trainerId, settings).map(() => settings);
-    });
+  async read(trainerId: TrainerId): Promise<Result<TrainerSettings, FileStoreError>> {
+    const stored = await this.#files.read(trainerId);
+    if (stored.isErr()) return err(stored.error);
+
+    const settings = this.#withExistingActiveTeam(stored.value);
+    if (settings.activeTeamId === stored.value.activeTeamId) return ok(settings);
+
+    const written = await this.#files.write(trainerId, settings);
+    if (written.isErr()) return err(written.error);
+    return ok(settings);
   }
 
   /** Ändert ein Feld; die übrigen Werte bleiben. Aktiv werden kann nur ein bestehendes Team. */
-  change(trainerId: TrainerId, change: SettingsChange): ResultAsync<TrainerSettings, SettingsError> {
-    return this.#ensureTeamExists(change)
-      .asyncAndThen(() => this.#files.read(trainerId))
-      .andThen((stored) => {
-        const settings = this.#withExistingActiveTeam(applyChange(stored, change));
-        return this.#files.write(trainerId, settings).map(() => settings);
-      });
+  async change(trainerId: TrainerId, change: SettingsChange): Promise<Result<TrainerSettings, SettingsError>> {
+    const teamExists = this.#ensureTeamExists(change);
+    if (teamExists.isErr()) return err(teamExists.error);
+
+    const stored = await this.#files.read(trainerId);
+    if (stored.isErr()) return err(stored.error);
+
+    const settings = this.#withExistingActiveTeam(applyChange(stored.value, change));
+    const written = await this.#files.write(trainerId, settings);
+    if (written.isErr()) return err(written.error);
+    return ok(settings);
   }
 
   /**

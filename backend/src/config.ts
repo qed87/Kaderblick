@@ -84,30 +84,35 @@ export function parseEnv(env: Record<string, string | undefined>): Result<Env, C
 }
 
 export function parseTrainers(content: string, path: string): Result<Trainer[], ConfigError> {
-  return Result.fromThrowable(
+  const json = Result.fromThrowable(
     (): unknown => JSON.parse(content),
     (): ConfigError => ({ type: 'InvalidTrainersFile', path, message: 'Die Datei enthält kein gültiges JSON.' }),
-  )().andThen((json): Result<Trainer[], ConfigError> => {
-    const parsed = trainersFileSchema.safeParse(json);
-    return parsed.success
-      ? ok(parsed.data)
-      : err({ type: 'InvalidTrainersFile', path, message: z.prettifyError(parsed.error) });
-  });
+  )();
+  if (json.isErr()) return err(json.error);
+
+  const parsed = trainersFileSchema.safeParse(json.value);
+  if (!parsed.success) return err({ type: 'InvalidTrainersFile', path, message: z.prettifyError(parsed.error) });
+  return ok(parsed.data);
 }
 
-export function loadConfig(env: Record<string, string | undefined>): ResultAsync<Config, ConfigError> {
-  return parseEnv(env).asyncAndThen((parsedEnv) =>
-    ResultAsync.fromPromise(
-      readFile(parsedEnv.trainersFile, 'utf8'),
-      (error): ConfigError => ({
-        type: 'TrainersFileUnreadable',
-        path: parsedEnv.trainersFile,
-        message: error instanceof Error ? error.message : String(error),
-      }),
-    )
-      .andThen((content) => parseTrainers(content, parsedEnv.trainersFile))
-      .map((trainers) => ({ ...parsedEnv, trainers })),
+export async function loadConfig(env: Record<string, string | undefined>): Promise<Result<Config, ConfigError>> {
+  const parsedEnv = parseEnv(env);
+  if (parsedEnv.isErr()) return err(parsedEnv.error);
+  const { trainersFile } = parsedEnv.value;
+
+  const content = await ResultAsync.fromPromise(
+    readFile(trainersFile, 'utf8'),
+    (error): ConfigError => ({
+      type: 'TrainersFileUnreadable',
+      path: trainersFile,
+      message: error instanceof Error ? error.message : String(error),
+    }),
   );
+  if (content.isErr()) return err(content.error);
+
+  const trainers = parseTrainers(content.value, trainersFile);
+  if (trainers.isErr()) return err(trainers.error);
+  return ok({ ...parsedEnv.value, trainers: trainers.value });
 }
 
 export function describeConfigError(error: ConfigError): string {
