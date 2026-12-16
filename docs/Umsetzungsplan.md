@@ -25,7 +25,7 @@ Ergänzend zu `CLAUDE.md` und `.claude/rules/`:
 | Faustregel | Würde ein Trainer den Satz verstehen, wird es ein Feature; sonst ein Test. |
 | Test-Doppel | In-Memory-Implementierungen von Event Store und Dateiablage für Service- und Routentests; echte KurrentDB nur in den Repository- und Projektionstests |
 | KurrentDB lokal und in der CI | `backend/compose.dev.yaml` mit einer KurrentDB ohne TLS; in der CI als Service-Container |
-| Lint | ESLint (Flat Config) mit `eslint-plugin-neverthrow` (`must-use-result`) |
+| Lint | ESLint (Flat Config) mit `typescript-eslint` (`strictTypeChecked`) |
 | Sitzung | `@fastify/secure-session` (Cookie signiert und verschlüsselt mit `KADERBLICK_SESSION_KEY`) |
 | Uploads | `@fastify/multipart`; JPEG-Prüfung über die Dateisignatur, keine Bildbibliothek |
 | Zeitpläne | `croner` (klein, ohne Abhängigkeiten, mit Zeitzone `Europe/Berlin`) |

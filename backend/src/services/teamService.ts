@@ -121,47 +121,36 @@ export class TeamService {
         const saved = await Team.create({ teamId, name: input.name, season: input.season, tier }).asyncAndThen((team) =>
           this.#repository.save(teamId, team, null),
         );
-        const [revision, error] = saved.match(
-          (value) => [value, null] as const,
-          (failure) => [null, failure] as const,
-        );
-        if (error === null) {
-          written = await this.#waitFor(teamId, revision);
+        if (saved.isOk()) {
+          written = await this.#waitFor(teamId, saved.value);
           break;
         }
-        if (error.type === 'StreamDeleted') {
+        if (saved.error.type === 'StreamDeleted') {
           teamId += 1; // endgültig gelöschte Nummer überspringen, so oft wie nötig
-        } else if (error.type === 'ConcurrencyConflict' && !retried) {
+        } else if (saved.error.type === 'ConcurrencyConflict' && !retried) {
           teamId += 1; // ein anderer Trainer war schneller: einmal die nächste Nummer
           retried = true;
         } else {
-          return err(error);
+          return err(saved.error);
         }
       }
       const warnings: CreateWarning[] = [];
 
       if (crest) {
         const crestSaved = await this.uploadCrest(teamId, crest);
-        crestSaved.match(
-          (latest) => (written = latest),
-          (error) => warnings.push({ part: 'crest', error }),
-        );
+        if (crestSaved.isOk()) written = crestSaved.value;
+        else warnings.push({ part: 'crest', error: crestSaved.error });
       }
 
       const coaches = blankToNull(input.coaches);
       if (coaches !== null) {
         const coachesSaved = await this.changeCoaches(teamId, coaches);
-        coachesSaved.match(
-          (latest) => (written = latest),
-          (error) => warnings.push({ part: 'coaches', error }),
-        );
+        if (coachesSaved.isOk()) written = coachesSaved.value;
+        else warnings.push({ part: 'coaches', error: coachesSaved.error });
       }
 
       const activated = await this.#activateTeam(trainerId, teamId);
-      activated.match(
-        () => undefined,
-        (error) => warnings.push({ part: 'activeTeam', error }),
-      );
+      if (activated.isErr()) warnings.push({ part: 'activeTeam', error: activated.error });
 
       return ok({ teamId, written, warnings });
     };
