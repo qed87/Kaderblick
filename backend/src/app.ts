@@ -11,14 +11,17 @@ import readModels from './plugins/readModels.ts';
 import { type FileStore, NodeFileStore } from './repositories/fileStore.ts';
 import type { SubscribeToTeamEvents } from './repositories/kurrentTeamEvents.ts';
 import { KurrentTeamRepository } from './repositories/kurrentTeamRepository.ts';
+import { PlayerFiles } from './repositories/playerFiles.ts';
 import { TeamFiles } from './repositories/teamFiles.ts';
 import type { TeamRepository } from './repositories/teamRepository.ts';
 import { TrainerSettingsFiles } from './repositories/trainerSettings.ts';
 import sessionRoutes from './routes/session.ts';
 import settingsRoutes from './routes/settings.ts';
+import squadRoutes from './routes/squad.ts';
 import systemRoutes from './routes/system.ts';
 import teamRoutes from './routes/teams.ts';
 import { SettingsService } from './services/settingsService.ts';
+import { SquadService } from './services/squadService.ts';
 import { TeamService } from './services/teamService.ts';
 import { TrainerDirectory } from './services/trainerDirectory.ts';
 
@@ -58,6 +61,12 @@ async function app(fastify: FastifyInstance, opts: AppOptions) {
     files: new TeamFiles(fileStore),
     activateTeam: (trainerId, teamId) => settings.activate(trainerId, teamId),
   });
+  const squad = new SquadService({
+    repository: opts.teamRepository ?? new KurrentTeamRepository(fastify.kurrentDb),
+    waitForRevision: (teamId, revision) => fastify.projection.waitForRevision(teamId, revision),
+    readModels: fastify.readModels,
+    playerFiles: new PlayerFiles(fileStore),
+  });
 
   await fastify.register(rateLimit, { global: false });
   await fastify.register(authentication, { sessionKey: fastify.config.sessionKey, trainers });
@@ -83,6 +92,11 @@ async function app(fastify: FastifyInstance, opts: AppOptions) {
     prefix: API_PREFIX,
     teams,
     overview: fastify.readModels,
+    projection: fastify.projection,
+  });
+  await fastify.register(squadRoutes, {
+    prefix: API_PREFIX,
+    squad,
     projection: fastify.projection,
   });
 }
