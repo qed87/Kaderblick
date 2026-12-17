@@ -24,7 +24,7 @@ export type SquadPlayerView = SquadEntry & DisplayedProfile & { hasPhoto: boolea
 export type SquadServiceDependencies = {
   repository: TeamRepository;
   waitForRevision: WaitForRevision;
-  readModels: Pick<ReadModels, 'teamSummary' | 'squad' | 'revision'>;
+  readModels: Pick<ReadModels, 'teamSummary' | 'activeTeam' | 'revision'>;
   playerFiles: PlayerFiles;
 };
 
@@ -54,7 +54,9 @@ export class SquadService {
     if (!summary || revision === undefined) return err({ type: 'TeamNotFound', teamId });
     if (summary.deletedAt !== null) return err({ type: 'TeamDeleted' });
 
-    const entries = this.#readModels.squad(teamId);
+    const team = this.#readModels.activeTeam(teamId);
+    if (!team) return err({ type: 'TeamNotFound', teamId });
+    const entries = team.squad();
     const squad: SquadPlayerView[] = [];
 
     for (const entry of entries) {
