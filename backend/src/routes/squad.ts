@@ -5,7 +5,7 @@ import type { Projection } from '../projections/projection.ts';
 import { positionSchema } from '../schemas/fieldValues.ts';
 import { playerIdSchema, teamIdSchema } from '../schemas/ids.ts';
 import type { SquadService, SquadServiceError, SquadWritten } from '../services/squadService.ts';
-import { revisionTag, sendTeamError, setWritten } from './teamResponses.ts';
+import { replyNotModified, revisionTag, sendTeamError, setWritten } from './teamResponses.ts';
 
 const teamParamsSchema = z.object({ teamId: z.coerce.number().pipe(teamIdSchema) });
 
