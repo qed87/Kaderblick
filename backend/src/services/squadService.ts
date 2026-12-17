@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { err, ok, type Result, type ResultAsync } from 'neverthrow';
 import type { DomainError } from '../domain/errors.ts';
 import { Team } from '../domain/team.ts';
@@ -6,9 +7,11 @@ import type { SquadEntry } from '../projections/teamReadModel.ts';
 import type { FileStoreError } from '../repositories/fileStore.ts';
 import type { PlayerFiles } from '../repositories/playerFiles.ts';
 import { profileOrDeletedPlayer, type DisplayedProfile } from '../repositories/playerFiles.ts';
+import type { ImagePair } from '../repositories/jpeg.ts';
 import type { Revision, TeamRepository, TeamRepositoryError } from '../repositories/teamRepository.ts';
 import type { PlayerId, TeamId } from '../schemas/ids.ts';
 import type { Position } from '../schemas/fieldValues.ts';
+import type { PlayerProfile } from '../schemas/playerProfile.ts';
 
 export type SquadWriteError = DomainError | TeamRepositoryError | FileStoreError;
 
@@ -20,6 +23,15 @@ export type WaitForRevision = (teamId: TeamId, revision: Revision) => Promise<bo
 
 /** Kaderspieler mit aufgelöstem Profil (6.2.3). */
 export type SquadPlayerView = SquadEntry & DisplayedProfile & { hasPhoto: boolean };
+
+export type NewPlayerInput = {
+  firstName: string;
+  lastName: string;
+  birthDate: string | null;
+  strongFoot: PlayerProfile['strongFoot'];
+  shirtNumber?: number | null;
+  position?: Position | null;
+};
 
 export type SquadServiceDependencies = {
   repository: TeamRepository;
@@ -101,6 +113,37 @@ export class SquadService {
     if (saved.isErr()) return err(saved.error);
 
     return ok(await this.#waitFor(teamId, saved.value));
+  }
+
+  /**
+   * Neuen Spieler anlegen und dem Kader hinzufügen.
+   * Zuerst die Profildatei (und optional Foto) schreiben, dann das Event.
+   */
+  async createAndAddPlayer(
+    teamId: TeamId,
+    input: NewPlayerInput,
+    photo?: ImagePair,
+  ): Promise<Result<{ playerId: PlayerId; written: SquadWritten }, SquadServiceError>> {
+    const playerId = randomUUID() as PlayerId;
+    const profile: PlayerProfile = {
+      firstName: input.firstName.trim(),
+      lastName: input.lastName.trim(),
+      birthDate: input.birthDate,
+      strongFoot: input.strongFoot,
+    };
+
+    const profileWritten = await this.#playerFiles.writeProfile(playerId, profile);
+    if (profileWritten.isErr()) return err(profileWritten.error);
+
+    if (photo) {
+      const photoWritten = await this.#playerFiles.writePhoto(playerId, photo);
+      if (photoWritten.isErr()) return err(photoWritten.error);
+    }
+
+    const added = await this.addExistingPlayer(teamId, playerId, input.shirtNumber, input.position);
+    if (added.isErr()) return err(added.error);
+
+    return ok({ playerId, written: added.value });
   }
 
   async #retryOnConflict(attempt: () => Promise<Result<Revision, SquadServiceError>>): Promise<Result<Revision, SquadServiceError>> {
