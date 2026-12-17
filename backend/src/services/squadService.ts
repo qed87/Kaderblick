@@ -4,12 +4,13 @@ import type { DomainError } from '../domain/errors.ts';
 import { Team } from '../domain/team.ts';
 import type { ReadModels } from '../projections/readModels.ts';
 import type { SquadEntry } from '../projections/teamReadModel.ts';
+import type { AppointmentFiles } from '../repositories/appointmentFiles.ts';
 import type { FileStoreError } from '../repositories/fileStore.ts';
 import type { PlayerFiles } from '../repositories/playerFiles.ts';
 import { profileOrDeletedPlayer, type DisplayedProfile } from '../repositories/playerFiles.ts';
 import type { ImagePair } from '../repositories/jpeg.ts';
 import type { Revision, TeamRepository, TeamRepositoryError } from '../repositories/teamRepository.ts';
-import type { PlayerId, TeamId } from '../schemas/ids.ts';
+import type { AppointmentId, PlayerId, TeamId } from '../schemas/ids.ts';
 import type { Position } from '../schemas/fieldValues.ts';
 import type { PlayerProfile } from '../schemas/playerProfile.ts';
 
@@ -33,11 +34,17 @@ export type NewPlayerInput = {
   position?: Position | null;
 };
 
+export type SquadFieldChange =
+  | { field: 'shirtNumber'; value: number | null; previous: number | null }
+  | { field: 'position'; value: Position | null; previous: Position | null }
+  | { field: 'active'; value: boolean; previous: boolean };
+
 export type SquadServiceDependencies = {
   repository: TeamRepository;
   waitForRevision: WaitForRevision;
   readModels: Pick<ReadModels, 'teamSummary' | 'activeTeam' | 'revision'>;
   playerFiles: PlayerFiles;
+  appointmentFiles: AppointmentFiles;
 };
 
 /**
@@ -51,12 +58,14 @@ export class SquadService {
   readonly #waitForRevision: WaitForRevision;
   readonly #readModels: SquadServiceDependencies['readModels'];
   readonly #playerFiles: PlayerFiles;
+  readonly #appointmentFiles: AppointmentFiles;
 
   constructor(deps: SquadServiceDependencies) {
     this.#repository = deps.repository;
     this.#waitForRevision = deps.waitForRevision;
     this.#readModels = deps.readModels;
     this.#playerFiles = deps.playerFiles;
+    this.#appointmentFiles = deps.appointmentFiles;
   }
 
   /** Kader eines nicht gelöschten Teams mit Profildaten. */
@@ -144,6 +153,73 @@ export class SquadService {
     if (added.isErr()) return err(added.error);
 
     return ok({ playerId, written: added.value });
+  }
+
+  /** Ein Feld eines Kaderspielers ändern (Rückennummer, Position, aktiv). */
+  async changeSquadField(
+    teamId: TeamId,
+    playerId: PlayerId,
+    change: SquadFieldChange,
+  ): Promise<Result<SquadWritten, SquadServiceError>> {
+    const saved = await this.#retryOnConflict(async () => {
+      const loaded = await this.#repository.load(teamId);
+      if (loaded.isErr()) return err(loaded.error);
+      const { team, revision } = loaded.value;
+
+      let result: Result<void, DomainError>;
+      switch (change.field) {
+        case 'shirtNumber':
+          result =
+            change.value === null
+              ? team.removeShirtNumber(playerId, change.previous)
+              : team.assignShirtNumber(playerId, change.value, change.previous);
+          break;
+        case 'position':
+          result =
+            change.value === null
+              ? team.removePosition(playerId, change.previous)
+              : team.changePosition(playerId, change.value, change.previous);
+          break;
+        case 'active':
+          result = change.value
+            ? team.reactivatePlayer(playerId, change.previous)
+            : team.deactivatePlayer(playerId, change.previous);
+          break;
+      }
+      if (result.isErr()) return err(result.error);
+
+      return this.#repository.save(teamId, team, revision);
+    });
+    if (saved.isErr()) return err(saved.error);
+
+    return ok(await this.#waitFor(teamId, saved.value));
+  }
+
+  /**
+   * Spieler aus dem Kader entfernen. Danach die Kommentare des Spielers in allen Terminen löschen.
+   */
+  async removeFromSquad(teamId: TeamId, playerId: PlayerId): Promise<Result<SquadWritten, SquadServiceError>> {
+    const teamModel = this.#readModels.activeTeam(teamId);
+    const appointmentIds: AppointmentId[] = teamModel?.appointments().map((a) => a.appointmentId) ?? [];
+
+    const saved = await this.#retryOnConflict(async () => {
+      const loaded = await this.#repository.load(teamId);
+      if (loaded.isErr()) return err(loaded.error);
+      const { team, revision } = loaded.value;
+
+      const removed = team.removePlayer(playerId);
+      if (removed.isErr()) return err(removed.error);
+
+      return this.#repository.save(teamId, team, revision);
+    });
+    if (saved.isErr()) return err(saved.error);
+
+    const written = await this.#waitFor(teamId, saved.value);
+
+    const commentsRemoved = await this.#appointmentFiles.removePlayerComments(teamId, playerId, appointmentIds);
+    if (commentsRemoved.isErr()) return err(commentsRemoved.error);
+
+    return ok(written);
   }
 
   async #retryOnConflict(attempt: () => Promise<Result<Revision, SquadServiceError>>): Promise<Result<Revision, SquadServiceError>> {
