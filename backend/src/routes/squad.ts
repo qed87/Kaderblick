@@ -1,8 +1,11 @@
+import multipart from '@fastify/multipart';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
+import { Result } from 'neverthrow';
 import { z } from 'zod';
 import { problemDetailsSchema } from '../plugins/errorHandler.ts';
 import type { Projection } from '../projections/projection.ts';
-import { positionSchema } from '../schemas/fieldValues.ts';
+import { type ImagePair, type ImageVariant, MAX_IMAGE_BYTES, parseImagePair } from '../repositories/jpeg.ts';
+import { positionSchema, strongFootSchema } from '../schemas/fieldValues.ts';
 import { playerIdSchema, teamIdSchema } from '../schemas/ids.ts';
 import type { SquadService, SquadServiceError, SquadWritten } from '../services/squadService.ts';
 import { replyNotModified, revisionTag, sendTeamError, setWritten } from './teamResponses.ts';
@@ -15,6 +18,40 @@ const addPlayerBodySchema = z.strictObject({
   position: positionSchema.nullable().optional(),
 });
 
+const newPlayerDataSchema = z.strictObject({
+  firstName: z.string().trim().min(1).max(100),
+  lastName: z.string().trim().min(1).max(100),
+  birthDate: z.string().date().nullable(),
+  strongFoot: strongFootSchema.nullable(),
+  shirtNumber: z.number().int().min(1).max(99).nullable().optional(),
+  position: positionSchema.nullable().optional(),
+});
+
+const parseJson = Result.fromThrowable((text: string): unknown => JSON.parse(text));
+
+const jsonPartSchema = z.string().transform((text, ctx) =>
+  parseJson(text).match(
+    (value) => value,
+    () => {
+      ctx.addIssue({ code: 'custom', message: 'Der Teil enthält kein gültiges JSON.' });
+      return z.NEVER;
+    },
+  ),
+);
+
+const imagePartSchema = z.instanceof(Buffer).meta({ type: 'string', format: 'binary' });
+
+const createPlayerBodySchema = z
+  .object({
+    data: jsonPartSchema.pipe(newPlayerDataSchema),
+    photoOriginal: imagePartSchema.optional(),
+    photoCropped: imagePartSchema.optional(),
+  })
+  .refine((body) => (body.photoOriginal === undefined) === (body.photoCropped === undefined), {
+    message: 'Original und Zuschnitt des Fotos werden nur zusammen geschickt.',
+    path: ['photoCropped'],
+  });
+
 const squadPlayerSchema = z.object({
   playerId: playerIdSchema,
   shirtNumber: z.number().int().nullable(),
@@ -23,7 +60,7 @@ const squadPlayerSchema = z.object({
   firstName: z.string(),
   lastName: z.string(),
   birthDate: z.string().nullable(),
-  strongFoot: z.enum(['left', 'right', 'both']).nullable(),
+  strongFoot: strongFootSchema.nullable(),
   hasPhoto: z.boolean(),
 });
 
@@ -41,8 +78,12 @@ const errors = {
   500: problemDetailsSchema,
 };
 
-/** Kader lesen und bestehende Spieler hinzufügen (6.2.3). */
+const imageErrors = { 413: problemDetailsSchema, 415: problemDetailsSchema };
+
+/** Kader lesen, bestehenden oder neuen Spieler hinzufügen (6.2.3). */
 const squadRoutes: FastifyPluginAsyncZod<SquadRoutesOptions> = async (fastify, opts) => {
+  await fastify.register(multipart, { attachFieldsToBody: 'keyValues', limits: { fileSize: MAX_IMAGE_BYTES } });
+
   fastify.get(
     '/teams/:teamId/squad',
     {
@@ -80,6 +121,39 @@ const squadRoutes: FastifyPluginAsyncZod<SquadRoutesOptions> = async (fastify, o
       setWritten(reply, added.value);
       void reply.code(201);
       return { playerId };
+    },
+  );
+
+  fastify.post(
+    '/teams/:teamId/squad/player',
+    {
+      schema: {
+        summary: 'Neuen Spieler anlegen und dem Kader hinzufügen',
+        description:
+          '`multipart/form-data` mit dem Teil `data` (JSON) und optional dem Foto als `photoOriginal` und `photoCropped` (JPEG).',
+        consumes: ['multipart/form-data'],
+        params: teamParamsSchema,
+        body: createPlayerBodySchema,
+        response: { 201: z.object({ playerId: playerIdSchema }), ...errors, ...imageErrors },
+      },
+    },
+    async (request, reply) => {
+      const { teamId } = request.params;
+      const { data, photoOriginal, photoCropped } = request.body;
+
+      let photo: ImagePair | undefined;
+      if (photoOriginal && photoCropped) {
+        const parsed = parseImagePair(photoOriginal, photoCropped);
+        if (parsed.isErr()) return sendTeamError(request, reply, parsed.error);
+        photo = parsed.value;
+      }
+
+      const created = await opts.squad.createAndAddPlayer(teamId, data, photo);
+      if (created.isErr()) return sendTeamError(request, reply, created.error);
+
+      setWritten(reply, created.value.written);
+      void reply.code(201);
+      return { playerId: created.value.playerId };
     },
   );
 };
