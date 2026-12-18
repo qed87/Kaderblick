@@ -8,6 +8,7 @@ import authentication from './plugins/authentication.ts';
 import errorHandler from './plugins/errorHandler.ts';
 import kurrentDb from './plugins/kurrentDb.ts';
 import readModels from './plugins/readModels.ts';
+import { AppointmentFiles } from './repositories/appointmentFiles.ts';
 import { type FileStore, NodeFileStore } from './repositories/fileStore.ts';
 import type { SubscribeToTeamEvents } from './repositories/kurrentTeamEvents.ts';
 import { KurrentTeamRepository } from './repositories/kurrentTeamRepository.ts';
@@ -66,6 +67,7 @@ async function app(fastify: FastifyInstance, opts: AppOptions) {
     waitForRevision: (teamId, revision) => fastify.projection.waitForRevision(teamId, revision),
     readModels: fastify.readModels,
     playerFiles: new PlayerFiles(fileStore),
+    appointmentFiles: new AppointmentFiles(fileStore),
   });
 
   await fastify.register(rateLimit, { global: false });
