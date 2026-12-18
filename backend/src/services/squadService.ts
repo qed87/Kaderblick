@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { err, ok, type Result, type ResultAsync } from 'neverthrow';
+import { err, ok, type Result } from 'neverthrow';
 import type { DomainError } from '../domain/errors.ts';
 import { Team } from '../domain/team.ts';
 import type { ReadModels } from '../projections/readModels.ts';
@@ -40,8 +40,14 @@ export type SquadServiceDependencies = {
   playerFiles: PlayerFiles;
 };
 
+/** Einzelfeld-Änderung am Kader eines Teams (4.2.3). */
+export type SquadFieldChange =
+  | { field: 'shirtNumber'; value: number | null; previous: number | null }
+  | { field: 'position'; value: Position | null; previous: Position | null }
+  | { field: 'active'; value: boolean; previous: boolean };
+
 /**
- * Kader lesen und bestehende Spieler hinzufügen (4.2, 6.2.3).
+ * Kader lesen, Spieler hinzufügen und Kaderfelder ändern (4.2, 6.2.3).
  *
  * Schreibvorgänge folgen dem Muster aus TeamService: laden, Geschäftsmethode, speichern,
  * einmal wiederholen bei ConcurrencyConflict, auf Projektion warten.
@@ -146,6 +152,37 @@ export class SquadService {
     return ok({ playerId, written: added.value });
   }
 
+  /** Ein Kaderfeld ändern und den Spieler danach aus dem Read-Model lesen (4.2.3). */
+  async changePlayer(
+    teamId: TeamId,
+    playerId: PlayerId,
+    change: SquadFieldChange,
+  ): Promise<Result<{ player: SquadPlayerView; written: SquadWritten }, SquadServiceError>> {
+    const saved = await this.#retryOnConflict(async () => {
+      const loaded = await this.#repository.load(teamId);
+      if (loaded.isErr()) return err(loaded.error);
+      const { team, revision } = loaded.value;
+
+      const changed = applySquadChange(team, playerId, change);
+      if (changed.isErr()) return err(changed.error);
+
+      return this.#repository.save(teamId, team, revision);
+    });
+    if (saved.isErr()) return err(saved.error);
+
+    const written = await this.#waitFor(teamId, saved.value);
+    const player = await this.#readPlayer(teamId, playerId);
+    if (player.isErr()) return err(player.error);
+    return ok({ player: player.value, written });
+  }
+
+  async #readPlayer(teamId: TeamId, playerId: PlayerId): Promise<Result<SquadPlayerView, SquadServiceError>> {
+    const squad = await this.readSquad(teamId);
+    if (squad.isErr()) return err(squad.error);
+    const player = squad.value.squad.find((entry) => entry.playerId === playerId);
+    return player ? ok(player) : err({ type: 'PlayerNotInSquad', playerId });
+  }
+
   async #retryOnConflict(attempt: () => Promise<Result<Revision, SquadServiceError>>): Promise<Result<Revision, SquadServiceError>> {
     const first = await attempt();
     if (first.isErr() && first.error.type === 'ConcurrencyConflict') return attempt();
@@ -155,5 +192,22 @@ export class SquadService {
   async #waitFor(teamId: TeamId, revision: Revision): Promise<SquadWritten> {
     const reached = await this.#waitForRevision(teamId, revision);
     return { revision, projectionPending: !reached };
+  }
+}
+
+function applySquadChange(team: Team, playerId: PlayerId, change: SquadFieldChange): Result<void, DomainError> {
+  switch (change.field) {
+    case 'shirtNumber':
+      return change.value === null
+        ? team.removeShirtNumber(playerId, change.previous)
+        : team.assignShirtNumber(playerId, change.value, change.previous);
+    case 'position':
+      return change.value === null
+        ? team.removePosition(playerId, change.previous)
+        : team.changePosition(playerId, change.value, change.previous);
+    case 'active':
+      return change.value
+        ? team.reactivatePlayer(playerId, change.previous)
+        : team.deactivatePlayer(playerId, change.previous);
   }
 }

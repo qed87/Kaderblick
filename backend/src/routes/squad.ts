@@ -4,13 +4,31 @@ import { Result } from 'neverthrow';
 import { z } from 'zod';
 import { problemDetailsSchema } from '../plugins/errorHandler.ts';
 import type { Projection } from '../projections/projection.ts';
-import { type ImagePair, type ImageVariant, MAX_IMAGE_BYTES, parseImagePair } from '../repositories/jpeg.ts';
+import { type ImagePair, MAX_IMAGE_BYTES, parseImagePair } from '../repositories/jpeg.ts';
 import { positionSchema, strongFootSchema } from '../schemas/fieldValues.ts';
 import { playerIdSchema, teamIdSchema } from '../schemas/ids.ts';
-import type { SquadService, SquadServiceError, SquadWritten } from '../services/squadService.ts';
+import type { SquadService } from '../services/squadService.ts';
 import { replyNotModified, revisionTag, sendTeamError, setWritten } from './teamResponses.ts';
 
 const teamParamsSchema = z.object({ teamId: z.coerce.number().pipe(teamIdSchema) });
+
+const squadPlayerParamsSchema = teamParamsSchema.extend({ playerId: playerIdSchema });
+
+const shirtNumberValueSchema = z.number().int().min(1).max(99).nullable();
+
+const squadChangeSchema = z.discriminatedUnion('field', [
+  z.strictObject({
+    field: z.literal('shirtNumber'),
+    value: shirtNumberValueSchema,
+    previous: shirtNumberValueSchema,
+  }),
+  z.strictObject({
+    field: z.literal('position'),
+    value: positionSchema.nullable(),
+    previous: positionSchema.nullable(),
+  }),
+  z.strictObject({ field: z.literal('active'), value: z.boolean(), previous: z.boolean() }),
+]);
 
 const addPlayerBodySchema = z.strictObject({
   playerId: playerIdSchema,
@@ -21,7 +39,7 @@ const addPlayerBodySchema = z.strictObject({
 const newPlayerDataSchema = z.strictObject({
   firstName: z.string().trim().min(1).max(100),
   lastName: z.string().trim().min(1).max(100),
-  birthDate: z.string().date().nullable(),
+  birthDate: z.iso.date().nullable(),
   strongFoot: strongFootSchema.nullable(),
   shirtNumber: z.number().int().min(1).max(99).nullable().optional(),
   position: positionSchema.nullable().optional(),
@@ -80,7 +98,7 @@ const errors = {
 
 const imageErrors = { 413: problemDetailsSchema, 415: problemDetailsSchema };
 
-/** Kader lesen, bestehenden oder neuen Spieler hinzufügen (6.2.3). */
+/** Kader lesen, Spieler hinzufügen und Kaderfelder ändern (6.2.3). */
 const squadRoutes: FastifyPluginAsyncZod<SquadRoutesOptions> = async (fastify, opts) => {
   await fastify.register(multipart, { attachFieldsToBody: 'keyValues', limits: { fileSize: MAX_IMAGE_BYTES } });
 
@@ -154,6 +172,26 @@ const squadRoutes: FastifyPluginAsyncZod<SquadRoutesOptions> = async (fastify, o
       setWritten(reply, created.value.written);
       void reply.code(201);
       return { playerId: created.value.playerId };
+    },
+  );
+
+  fastify.patch(
+    '/teams/:teamId/squad/:playerId',
+    {
+      schema: {
+        summary: 'Ein Kaderfeld eines Spielers ändern',
+        params: squadPlayerParamsSchema,
+        body: squadChangeSchema,
+        response: { 200: squadPlayerSchema, ...errors },
+      },
+    },
+    async (request, reply) => {
+      const { teamId, playerId } = request.params;
+      const changed = await opts.squad.changePlayer(teamId, playerId, request.body);
+      if (changed.isErr()) return sendTeamError(request, reply, changed.error);
+
+      setWritten(reply, changed.value.written);
+      return changed.value.player;
     },
   );
 };
