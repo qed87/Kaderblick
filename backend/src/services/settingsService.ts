@@ -1,4 +1,4 @@
-import { err, ok, type Result } from 'neverthrow';
+import { err, ok, type Result, type ResultAsync } from 'neverthrow';
 import type { ReadModels } from '../projections/readModels.ts';
 import type { FileStoreError } from '../repositories/fileStore.ts';
 import type { TrainerSettings, TrainerSettingsFiles } from '../repositories/trainerSettings.ts';
@@ -76,7 +76,10 @@ export class SettingsService {
   async activate(trainerId: TrainerId, teamId: TeamId): Promise<Result<void, FileStoreError>> {
     const stored = await this.#files.read(trainerId);
     if (stored.isErr()) return err(stored.error);
-    return this.#files.write(trainerId, { ...stored.value, activeTeamId: teamId });
+
+    const written = await this.#files.write(trainerId, { ...stored.value, activeTeamId: teamId });
+    if (written.isErr()) return err(written.error);
+    return ok(undefined);
   }
 
   #ensureTeamExists(change: SettingsChange): Result<void, SettingsError> {
