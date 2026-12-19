@@ -1,4 +1,4 @@
-import { err, ok, type Result, type ResultAsync } from 'neverthrow';
+import { err, ok, type Result } from 'neverthrow';
 import type { ReadModels } from '../projections/readModels.ts';
 import type { FileStoreError } from '../repositories/fileStore.ts';
 import type { TrainerSettings, TrainerSettingsFiles } from '../repositories/trainerSettings.ts';
@@ -73,10 +73,10 @@ export class SettingsService {
    * Macht ein soeben angelegtes Team zum aktiven Team des Trainers (4.5.1). Ohne Prüfung über die
    * Team-Übersicht: Sie kennt das neue Team womöglich noch nicht (7.1).
    */
-  activate(trainerId: TrainerId, teamId: TeamId): ResultAsync<void, FileStoreError> {
-    return this.#files
-      .read(trainerId)
-      .andThen((stored) => this.#files.write(trainerId, { ...stored, activeTeamId: teamId }));
+  async activate(trainerId: TrainerId, teamId: TeamId): Promise<Result<void, FileStoreError>> {
+    const stored = await this.#files.read(trainerId);
+    if (stored.isErr()) return err(stored.error);
+    return this.#files.write(trainerId, { ...stored.value, activeTeamId: teamId });
   }
 
   #ensureTeamExists(change: SettingsChange): Result<void, SettingsError> {
