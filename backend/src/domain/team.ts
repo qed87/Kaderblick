@@ -287,11 +287,12 @@ export class Team {
   // 5.3.4 Spieltage
 
   scheduleMatch(input: ScheduleMatch): Result<void, DomainError> {
-    return this.#ensureIdFree(input.matchId)
-      .andThen(() => Match.schedule(input))
-      .map((data) => {
-        this.#raise({ type: 'MatchScheduled', data });
-      });
+    const idFree = this.#ensureIdFree(input.matchId);
+    if (idFree.isErr()) return err(idFree.error);
+    const scheduled = Match.schedule(input);
+    if (scheduled.isErr()) return err(scheduled.error);
+    this.#raise({ type: 'MatchScheduled', data: scheduled.value });
+    return ok(undefined);
   }
 
   changeMatchday(matchId: AppointmentId, matchday: number, previous?: number | null): Result<void, DomainError> {
@@ -337,11 +338,12 @@ export class Team {
   // 5.3.5 Trainings
 
   scheduleTraining(input: ScheduleTraining): Result<void, DomainError> {
-    return this.#ensureIdFree(input.trainingId)
-      .andThen(() => Training.schedule(input))
-      .map((data) => {
-        this.#raise({ type: 'TrainingScheduled', data });
-      });
+    const idFree = this.#ensureIdFree(input.trainingId);
+    if (idFree.isErr()) return err(idFree.error);
+    const scheduled = Training.schedule(input);
+    if (scheduled.isErr()) return err(scheduled.error);
+    this.#raise({ type: 'TrainingScheduled', data: scheduled.value });
+    return ok(undefined);
   }
 
   changeTrainingDuration(trainingId: AppointmentId, minutes: number, previous?: number): Result<void, DomainError> {
@@ -448,23 +450,28 @@ export class Team {
    * Bearbeitungskonflikt prüft deshalb der Service mit dem Text der Datei.
    */
   writeRatingComment(appointmentId: AppointmentId, playerId: PlayerId): Result<void, DomainError> {
-    return Result.combine([this.#appointment(appointmentId), this.#squadPlayer(playerId)]).andThen(
-      // Destructuring: nimmt aus `[termin, spieler]` nur den Termin; der Spieler war nur zu prüfen.
-      ([appointment]) => appointment.rating(playerId).writeComment(),
-    );
+    const appointment = this.#appointment(appointmentId);
+    if (appointment.isErr()) return err(appointment.error);
+    const inSquad = this.#squadPlayer(playerId);
+    if (inSquad.isErr()) return err(inSquad.error);
+    return appointment.value.rating(playerId).writeComment();
   }
 
   removeRatingComment(appointmentId: AppointmentId, playerId: PlayerId): Result<void, DomainError> {
-    return Result.combine([this.#appointment(appointmentId), this.#squadPlayer(playerId)]).andThen(
-      ([appointment]) => appointment.rating(playerId).removeComment(),
-    );
+    const appointment = this.#appointment(appointmentId);
+    if (appointment.isErr()) return err(appointment.error);
+    const inSquad = this.#squadPlayer(playerId);
+    if (inSquad.isErr()) return err(inSquad.error);
+    return appointment.value.rating(playerId).removeComment();
   }
 
   /** Auch für inaktive Spieler (5.3.6 nennt Regel 4 hier nicht). */
   resetRating(appointmentId: AppointmentId, playerId: PlayerId): Result<void, DomainError> {
-    return Result.combine([this.#appointment(appointmentId), this.#squadPlayer(playerId)]).andThen(
-      ([appointment]) => appointment.rating(playerId).reset(),
-    );
+    const appointment = this.#appointment(appointmentId);
+    if (appointment.isErr()) return err(appointment.error);
+    const inSquad = this.#squadPlayer(playerId);
+    if (inSquad.isErr()) return err(inSquad.error);
+    return appointment.value.rating(playerId).reset();
   }
 
   // 5.3.7 Spielbewertung
