@@ -1,4 +1,4 @@
-import { err, ok, type Result, type ResultAsync } from 'neverthrow';
+import { err, ok, type Result } from 'neverthrow';
 import type { DomainError } from '../domain/errors.ts';
 import { Team } from '../domain/team.ts';
 import { unlessEditConflict } from '../domain/values.ts';
@@ -25,7 +25,7 @@ export type TeamWritten = { revision: Revision; projectionPending: boolean };
 export type WaitForRevision = (teamId: TeamId, revision: Revision) => Promise<boolean>;
 
 /** Macht ein Team zum aktiven Team eines Trainers. */
-export type ActivateTeam = (trainerId: TrainerId, teamId: TeamId) => ResultAsync<void, FileStoreError>;
+export type ActivateTeam = (trainerId: TrainerId, teamId: TeamId) => Promise<Result<void, FileStoreError>>;
 
 /** Nur, was der Service aus der Team-Übersicht braucht. */
 export type TeamOverview = Pick<ReadModels, 'teamSummary' | 'activeTeams' | 'hasActiveTeamNamed' | 'lastTeamId' | 'revision'>;

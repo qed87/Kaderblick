@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
-import { errAsync, okAsync, type ResultAsync } from 'neverthrow';
+import { err, ok, type ResultAsync } from 'neverthrow';
 import { Team } from '../src/domain/team.ts';
 import { ReadModels } from '../src/projections/readModels.ts';
 import type { FileStore } from '../src/repositories/fileStore.ts';
@@ -53,10 +53,10 @@ function fixture({ interruptions = 0, store = new InMemoryFileStore(), activatio
   });
   const files = new TeamFiles(store);
   const activated: [TrainerId, TeamId][] = [];
-  const activateTeam: ActivateTeam = (trainerId, teamId) => {
-    if (activationFails) return errAsync({ type: 'FileStoreError', operation: 'write', code: 'ENOSPC' });
+  const activateTeam: ActivateTeam = async (trainerId, teamId) => {
+    if (activationFails) return err({ type: 'FileStoreError', operation: 'write', code: 'ENOSPC' });
     activated.push([trainerId, teamId]);
-    return okAsync(undefined);
+    return ok(undefined);
   };
   const service = new TeamService({ repository, waitForRevision, overview: readModels, files, activateTeam });
   return { service, repository, readModels, files, activated };

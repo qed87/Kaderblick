@@ -85,11 +85,14 @@ export abstract class Rating {
   }
 
   gradePerformance(grade: number): Result<void, DomainError> {
-    return this.requireParticipation()
-      .andThen(() => validGrade(grade))
-      .map((valid) => {
-        if (valid !== this.#performance.grade) this.raise({ type: 'PerformanceGraded', data: { ...this.ids(), grade: valid } });
-      });
+    const participating = this.requireParticipation();
+    if (participating.isErr()) return err(participating.error);
+    const valid = validGrade(grade);
+    if (valid.isErr()) return err(valid.error);
+    if (valid.value !== this.#performance.grade) {
+      this.raise({ type: 'PerformanceGraded', data: { ...this.ids(), grade: valid.value } });
+    }
+    return ok(undefined);
   }
 
   withdrawPerformanceGrade(): Result<void, DomainError> {
@@ -99,11 +102,14 @@ export abstract class Rating {
   }
 
   gradeFairness(grade: number): Result<void, DomainError> {
-    return this.requireParticipation()
-      .andThen(() => wholeNumber('fairness', grade, 1, 6))
-      .map((valid) => {
-        if (valid !== this.#performance.fairness) this.raise({ type: 'FairnessGraded', data: { ...this.ids(), grade: valid } });
-      });
+    const participating = this.requireParticipation();
+    if (participating.isErr()) return err(participating.error);
+    const valid = wholeNumber('fairness', grade, 1, 6);
+    if (valid.isErr()) return err(valid.error);
+    if (valid.value !== this.#performance.fairness) {
+      this.raise({ type: 'FairnessGraded', data: { ...this.ids(), grade: valid.value } });
+    }
+    return ok(undefined);
   }
 
   withdrawFairnessGrade(): Result<void, DomainError> {
@@ -113,13 +119,14 @@ export abstract class Rating {
   }
 
   rateAttribute(attribute: Attribute, stars: number): Result<void, DomainError> {
-    return this.requireParticipation()
-      .andThen(() => wholeNumber('stars', stars, 0, 5))
-      .map((valid) => {
-        if (valid !== this.#performance.attributes[attribute]) {
-          this.raise({ type: 'AttributeRated', data: { ...this.ids(), attribute, stars: valid } });
-        }
-      });
+    const participating = this.requireParticipation();
+    if (participating.isErr()) return err(participating.error);
+    const valid = wholeNumber('stars', stars, 0, 5);
+    if (valid.isErr()) return err(valid.error);
+    if (valid.value !== this.#performance.attributes[attribute]) {
+      this.raise({ type: 'AttributeRated', data: { ...this.ids(), attribute, stars: valid.value } });
+    }
+    return ok(undefined);
   }
 
   /** Der Kommentar liegt als Datei vor und ist kein Leistungswert; jedes Schreiben ist eine Änderung. */
@@ -233,34 +240,31 @@ export class MatchRating extends Rating {
 
   /** Regel 11: Tore, Vorlagen und Paraden werden als absoluter Wert gesetzt. */
   recordCount(counter: Counter, count: number): Result<void, DomainError> {
-    return this.requireParticipation()
-      .andThen(() => wholeNumber(counter, count, 0))
-      .map((valid) => {
-        if (valid !== this.#statistics[counter]) {
-          this.raise({ type: COUNTER_EVENTS[counter], data: { ...this.ids(), count: valid } });
-        }
-      });
+    const participating = this.requireParticipation();
+    if (participating.isErr()) return err(participating.error);
+    const valid = wholeNumber(counter, count, 0);
+    if (valid.isErr()) return err(valid.error);
+    if (valid.value !== this.#statistics[counter]) {
+      this.raise({ type: COUNTER_EVENTS[counter], data: { ...this.ids(), count: valid.value } });
+    }
+    return ok(undefined);
   }
 
   /** Regel 9: Jede Kartenart höchstens einmal je Spieler und Spieltag. */
   showCard(card: Card): Result<void, DomainError> {
-    return this.requireParticipation()
-      .andThen(() =>
-        this.#statistics.cards.includes(card) ? err({ type: 'CardAlreadyShown', ...this.ids(), card } as const) : ok(undefined),
-      )
-      .map(() => {
-        this.raise({ type: 'CardShown', data: { ...this.ids(), card } });
-      });
+    const participating = this.requireParticipation();
+    if (participating.isErr()) return err(participating.error);
+    if (this.#statistics.cards.includes(card)) return err({ type: 'CardAlreadyShown', ...this.ids(), card });
+    this.raise({ type: 'CardShown', data: { ...this.ids(), card } });
+    return ok(undefined);
   }
 
   withdrawCard(card: Card): Result<void, DomainError> {
-    return this.requireParticipation()
-      .andThen(() =>
-        this.#statistics.cards.includes(card) ? ok(undefined) : err({ type: 'CardNotShown', ...this.ids(), card } as const),
-      )
-      .map(() => {
-        this.raise({ type: 'CardWithdrawn', data: { ...this.ids(), card } });
-      });
+    const participating = this.requireParticipation();
+    if (participating.isErr()) return err(participating.error);
+    if (!this.#statistics.cards.includes(card)) return err({ type: 'CardNotShown', ...this.ids(), card });
+    this.raise({ type: 'CardWithdrawn', data: { ...this.ids(), card } });
+    return ok(undefined);
   }
 
   protected override expirePerformanceValues(): void {
