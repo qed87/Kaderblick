@@ -94,3 +94,68 @@ Feature: Managing matches
     Scenario: Matches require a session
       When the visitor lists the matches of team 1
       Then the response is an error "Unauthenticated" with status 401
+
+
+  Rule: A match is changed one field at a time
+
+    Scenario Outline: Changing one field
+      Given the teams:
+        | teamId | name | season  |
+        | 1      | U19  | 2026_27 |
+      And team 1 has the matches:
+        | matchId                              | date       | matchday | opponent   | venue | competition |
+        | 11111111-1111-4111-8111-111111111111 | 2026-08-15 | 1        | SV Beispiel | home  | league      |
+      And "max.muster@example.org" is logged in
+      When the trainer changes the field "<field>" of match 11111111-1111-4111-8111-111111111111 of team 1 from <previous> to <value>
+      Then the response status is 200
+      And the match is:
+        | date   | matchday | opponent | venue | competition |
+        | <date> | <day>    | <opp>    | <ven> | <comp>      |
+
+      Examples:
+        | field       | previous     | value        | date       | day | opp         | ven  | comp   |
+        | date        | "2026-08-15" | "2026-08-22" | 2026-08-22 | 1   | SV Beispiel | home | league |
+        | matchday    | 1            | 2            | 2026-08-15 | 2   | SV Beispiel | home | league |
+        | opponent    | "SV Beispiel"| "SV Anderer" | 2026-08-15 | 1   | SV Anderer  | home | league |
+        | venue       | "home"       | "away"       | 2026-08-15 | 1   | SV Beispiel | away | league |
+        | competition | "league"     | "cup"        | 2026-08-15 | 1   | SV Beispiel | home | cup    |
+
+    Scenario: Clearing an optional field
+      Given the teams:
+        | teamId | name | season  |
+        | 1      | U19  | 2026_27 |
+      And team 1 has the matches:
+        | matchId                              | date       | opponent   |
+        | 11111111-1111-4111-8111-111111111111 | 2026-08-15 | SV Beispiel |
+      And "max.muster@example.org" is logged in
+      When the trainer changes the field "opponent" of match 11111111-1111-4111-8111-111111111111 of team 1 from "SV Beispiel" to null
+      Then the response status is 200
+      And the match is:
+        | opponent |
+        |          |
+
+  Rule: A match is deleted
+
+    Scenario: Deleting a match
+      Given the teams:
+        | teamId | name | season  |
+        | 1      | U19  | 2026_27 |
+      And team 1 has the matches:
+        | matchId                              | date       |
+        | 11111111-1111-4111-8111-111111111111 | 2026-08-15 |
+        | 22222222-2222-4222-8222-222222222222 | 2026-08-22 |
+      And "max.muster@example.org" is logged in
+      When the trainer deletes the match 11111111-1111-4111-8111-111111111111 of team 1
+      Then the response status is 204
+      When the trainer lists the matches of team 1
+      Then the matches are:
+        | appointmentId                        | date       |
+        | 22222222-2222-4222-8222-222222222222 | 2026-08-22 |
+
+    Scenario: An unknown match cannot be deleted
+      Given the teams:
+        | teamId | name | season  |
+        | 1      | U19  | 2026_27 |
+      And "max.muster@example.org" is logged in
+      When the trainer deletes the match 99999999-9999-4999-8999-999999999999 of team 1
+      Then the response is an error "AppointmentNotFound" with status 404

@@ -25,6 +25,14 @@ export type NewMatch = {
   competition?: Competition | null;
 };
 
+export type MatchFieldChange =
+  | { field: 'date'; value: string; previous: string }
+  | { field: 'matchday'; value: number | null; previous: number | null }
+  | { field: 'opponent'; value: string | null; previous: string | null }
+  | { field: 'venue'; value: Venue | null; previous: Venue | null }
+  | { field: 'competition'; value: Competition | null; previous: Competition | null }
+  | { field: 'result'; value: { goalsFor: number; goalsAgainst: number } | null; previous: { goalsFor: number; goalsAgainst: number } | null };
+
 export type MatchServiceDependencies = {
   repository: TeamRepository;
   waitForRevision: WaitForRevision;
@@ -104,6 +112,79 @@ export class MatchService {
     if (saved.isErr()) return err(saved.error);
 
     return ok({ matchId, written: await this.#waitFor(teamId, saved.value) });
+  }
+
+  /** Ein Feld eines Spieltags ändern (6.2.4). */
+  async changeMatchField(
+    teamId: TeamId,
+    matchId: AppointmentId,
+    change: MatchFieldChange,
+  ): Promise<Result<MatchWritten, MatchServiceError>> {
+    const saved = await this.#retryOnConflict(async () => {
+      const loaded = await this.#repository.load(teamId);
+      if (loaded.isErr()) return err(loaded.error);
+      const { team, revision } = loaded.value;
+
+      let result: Result<void, DomainError>;
+      switch (change.field) {
+        case 'date':
+          result = team.rescheduleAppointment(matchId, change.value, change.previous);
+          break;
+        case 'matchday':
+          result =
+            change.value === null
+              ? team.removeMatchday(matchId, change.previous)
+              : team.changeMatchday(matchId, change.value, change.previous);
+          break;
+        case 'opponent':
+          result =
+            change.value === null
+              ? team.removeOpponent(matchId, change.previous)
+              : team.changeOpponent(matchId, change.value, change.previous);
+          break;
+        case 'venue':
+          result =
+            change.value === null
+              ? team.removeVenue(matchId, change.previous)
+              : team.changeVenue(matchId, change.value, change.previous);
+          break;
+        case 'competition':
+          result =
+            change.value === null
+              ? team.removeCompetition(matchId, change.previous)
+              : team.changeCompetition(matchId, change.value, change.previous);
+          break;
+        case 'result':
+          result =
+            change.value === null
+              ? team.clearResult(matchId, change.previous)
+              : team.recordResult(matchId, change.value.goalsFor, change.value.goalsAgainst, change.previous);
+          break;
+      }
+      if (result.isErr()) return err(result.error);
+
+      return this.#repository.save(teamId, team, revision);
+    });
+    if (saved.isErr()) return err(saved.error);
+
+    return ok(await this.#waitFor(teamId, saved.value));
+  }
+
+  /** Spieltag löschen. Zugehörige Dateien werden in einem späteren Schritt aufgeräumt. */
+  async deleteMatch(teamId: TeamId, matchId: AppointmentId): Promise<Result<MatchWritten, MatchServiceError>> {
+    const saved = await this.#retryOnConflict(async () => {
+      const loaded = await this.#repository.load(teamId);
+      if (loaded.isErr()) return err(loaded.error);
+      const { team, revision } = loaded.value;
+
+      const deleted = team.deleteAppointment(matchId);
+      if (deleted.isErr()) return err(deleted.error);
+
+      return this.#repository.save(teamId, team, revision);
+    });
+    if (saved.isErr()) return err(saved.error);
+
+    return ok(await this.#waitFor(teamId, saved.value));
   }
 
   async #retryOnConflict(attempt: () => Promise<Result<Revision, MatchServiceError>>): Promise<Result<Revision, MatchServiceError>> {
