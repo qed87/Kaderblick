@@ -4,7 +4,7 @@ import { problemDetailsSchema } from '../plugins/errorHandler.ts';
 import type { Projection } from '../projections/projection.ts';
 import { competitionSchema, venueSchema } from '../schemas/fieldValues.ts';
 import { appointmentIdSchema, teamIdSchema } from '../schemas/ids.ts';
-import type { MatchService, MatchServiceError, MatchWritten } from '../services/matchService.ts';
+import type { MatchFieldChange, MatchService, MatchServiceError, MatchWritten } from '../services/matchService.ts';
 import { replyNotModified, revisionTag, sendTeamError, setWritten } from './teamResponses.ts';
 
 const teamParamsSchema = z.object({ teamId: z.coerce.number().pipe(teamIdSchema) });
@@ -17,6 +17,19 @@ const newMatchSchema = z.strictObject({
   venue: venueSchema.nullable().optional(),
   competition: competitionSchema.nullable().optional(),
 });
+
+const matchChangeSchema = z.discriminatedUnion('field', [
+  z.strictObject({ field: z.literal('date'), value: z.string().date(), previous: z.string() }),
+  z.strictObject({ field: z.literal('matchday'), value: z.number().int().min(1).nullable(), previous: z.number().int().nullable() }),
+  z.strictObject({ field: z.literal('opponent'), value: z.string().trim().min(1).max(100).nullable(), previous: z.string().nullable() }),
+  z.strictObject({ field: z.literal('venue'), value: venueSchema.nullable(), previous: venueSchema.nullable() }),
+  z.strictObject({ field: z.literal('competition'), value: competitionSchema.nullable(), previous: competitionSchema.nullable() }),
+  z.strictObject({
+    field: z.literal('result'),
+    value: z.object({ goalsFor: z.number().int().min(0), goalsAgainst: z.number().int().min(0) }).nullable(),
+    previous: z.object({ goalsFor: z.number().int().min(0), goalsAgainst: z.number().int().min(0) }).nullable(),
+  }),
+]);
 
 const matchSummarySchema = z.object({
   type: z.literal('match'),
@@ -103,6 +116,45 @@ const matchRoutes: FastifyPluginAsyncZod<MatchRoutesOptions> = async (fastify, o
       if (result.isErr()) return sendTeamError(request, reply, result.error);
       if (replyNotModified(request, reply, revisionTag(result.value.revision))) return reply;
       return result.value.match;
+    },
+  );
+
+  fastify.patch(
+    '/teams/:teamId/matches/:matchId',
+    {
+      schema: {
+        summary: 'Ein Feld des Spieltags ändern',
+        params: matchParamsSchema,
+        body: matchChangeSchema,
+        response: { 200: matchSummarySchema, ...errors },
+      },
+    },
+    async (request, reply) => {
+      const { teamId, matchId } = request.params;
+      const written = await opts.matches.changeMatchField(teamId, matchId, request.body);
+      if (written.isErr()) return sendTeamError(request, reply, written.error);
+
+      const read = await opts.matches.readMatch(teamId, matchId);
+      if (read.isErr()) return sendTeamError(request, reply, read.error);
+
+      setWritten(reply, written.value);
+      return read.value.match;
+    },
+  );
+
+  fastify.delete(
+    '/teams/:teamId/matches/:matchId',
+    {
+      schema: {
+        summary: 'Spieltag löschen',
+        params: matchParamsSchema,
+        response: { 204: z.null(), ...errors },
+      },
+    },
+    async (request, reply) => {
+      const deleted = await opts.matches.deleteMatch(request.params.teamId, request.params.matchId);
+      if (deleted.isErr()) return sendTeamError(request, reply, deleted.error);
+      return reply.code(204).send(null);
     },
   );
 };

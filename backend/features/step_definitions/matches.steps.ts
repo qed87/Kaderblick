@@ -112,3 +112,29 @@ Then('the response has a matchId and the location starts with {string}', functio
   assert.ok(typeof location === 'string' && location.startsWith(prefix));
   assert.ok(location.endsWith(body.matchId));
 });
+
+
+When(
+  'the trainer changes the field {string} of match {string} of team {int} from {string} to {string}',
+  async function (this: KaderblickWorld, field: string, matchId: string, teamId: number, previous: string, value: string) {
+    const body: Record<string, unknown> = { field, previous: previous === 'null' ? null : previous, value: value === 'null' ? null : value };
+    if (field === 'matchday' || field === 'date') {
+      // numbers and dates stay as-is for now; refine if needed
+    }
+    await this.request('PATCH', `${MATCHES(teamId)}/${matchId}`, body);
+  },
+);
+
+When(
+  'the trainer changes the field {string} of match {string} of team {int} from {int} to {int}',
+  async function (this: KaderblickWorld, field: string, matchId: string, teamId: number, previous: number, value: number) {
+    await this.request('PATCH', `${MATCHES(teamId)}/${matchId}`, { field, previous, value });
+  },
+);
+
+When(
+  'the trainer deletes the match {string} of team {int}',
+  async function (this: KaderblickWorld, matchId: string, teamId: number) {
+    await this.request('DELETE', `${MATCHES(teamId)}/${matchId}`);
+  },
+);
