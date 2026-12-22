@@ -1,4 +1,4 @@
-import { err, ok, Result } from 'neverthrow';
+import { err, ok, type Result } from 'neverthrow';
 import type { Competition, Focus, Venue } from '../schemas/fieldValues.ts';
 import type { AppointmentId, PlayerId } from '../schemas/ids.ts';
 import type { DomainError } from './errors.ts';
@@ -179,15 +179,17 @@ export class Match extends Appointment<MatchRating> {
   /** Prüft die Angaben eines neuen Spieltags (Regel 8) und liefert die Daten für `MatchScheduled`. */
   static schedule(input: ScheduleMatch): Result<MatchScheduled, DomainError> {
     const matchday = input.matchday == null ? ok(null) : wholeNumber('matchday', input.matchday, 1);
+    if (matchday.isErr()) return err(matchday.error);
     const opponent = input.opponent == null ? ok(null) : validOpponent(input.opponent);
-    return Result.combine([matchday, opponent]).map(([validMatchday, validOpponent]) => ({
+    if (opponent.isErr()) return err(opponent.error);
+    return ok({
       appointmentId: input.matchId,
       date: input.date,
-      matchday: validMatchday,
-      opponent: validOpponent,
+      matchday: matchday.value,
+      opponent: opponent.value,
       venue: input.venue ?? null,
       competition: input.competition ?? null,
-    }));
+    });
   }
 
   protected createRating(playerId: PlayerId): MatchRating {

@@ -1,4 +1,4 @@
-import { err, ok, type Result, type ResultAsync } from 'neverthrow';
+import { err, ok, type Result } from 'neverthrow';
 import type { ReadModels } from '../projections/readModels.ts';
 import type { FileStoreError } from '../repositories/fileStore.ts';
 import type { TrainerSettings, TrainerSettingsFiles } from '../repositories/trainerSettings.ts';
