@@ -138,3 +138,35 @@ When(
     await this.request('DELETE', `${MATCHES(teamId)}/${matchId}`);
   },
 );
+
+
+When(
+  'the trainer lists the ratings of match {string} of team {int}',
+  async function (this: KaderblickWorld, matchId: string, teamId: number) {
+    await this.request('GET', `${MATCHES(teamId)}/${matchId}/ratings`);
+  },
+);
+
+When(
+  'the trainer changes the field {string} of player {string} in match {string} of team {int} from {string} to {string}',
+  async function (
+    this: KaderblickWorld,
+    field: string,
+    playerId: string,
+    matchId: string,
+    teamId: number,
+    previous: string,
+    value: string,
+  ) {
+    const body = {
+      field,
+      previous: previous === 'null' ? null : previous,
+      value: value === 'null' ? null : value,
+    };
+    await this.request('PATCH', `${MATCHES(teamId)}/${matchId}/ratings/${playerId}`, body);
+  },
+);
+
+Then('the ratings are an empty list', function (this: KaderblickWorld) {
+  assert.deepEqual(this.response.json(), []);
+});

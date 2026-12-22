@@ -3,11 +3,11 @@ import { err, ok, type Result } from 'neverthrow';
 import type { DomainError } from '../domain/errors.ts';
 import { Team } from '../domain/team.ts';
 import type { ReadModels } from '../projections/readModels.ts';
-import type { MatchSummary } from '../projections/teamReadModel.ts';
+import type { MatchRatingView, MatchSummary } from '../projections/teamReadModel.ts';
 import type { FileStoreError } from '../repositories/fileStore.ts';
 import type { Revision, TeamRepository, TeamRepositoryError } from '../repositories/teamRepository.ts';
-import type { AppointmentId, TeamId } from '../schemas/ids.ts';
-import type { Competition, Venue } from '../schemas/fieldValues.ts';
+import type { AppointmentId, PlayerId, TeamId } from '../schemas/ids.ts';
+import type { Competition, Participation, Venue } from '../schemas/fieldValues.ts';
 
 export type MatchWriteError = DomainError | TeamRepositoryError | FileStoreError;
 
@@ -32,6 +32,11 @@ export type MatchFieldChange =
   | { field: 'venue'; value: Venue | null; previous: Venue | null }
   | { field: 'competition'; value: Competition | null; previous: Competition | null }
   | { field: 'result'; value: { goalsFor: number; goalsAgainst: number } | null; previous: { goalsFor: number; goalsAgainst: number } | null };
+
+export type MatchRatingFieldChange =
+  | { field: 'participation'; value: Participation; previous: Participation | null }
+  | { field: 'grade'; value: number | null; previous: number | null }
+  | { field: 'fairness'; value: number | null; previous: number | null };
 
 export type MatchServiceDependencies = {
   repository: TeamRepository;
@@ -179,6 +184,64 @@ export class MatchService {
 
       const deleted = team.deleteAppointment(matchId);
       if (deleted.isErr()) return err(deleted.error);
+
+      return this.#repository.save(teamId, team, revision);
+    });
+    if (saved.isErr()) return err(saved.error);
+
+    return ok(await this.#waitFor(teamId, saved.value));
+  }
+
+  /** Detail eines Spieltags inklusive der Bewertungen, für die etwas erfasst ist. */
+  async readMatchDetail(
+    teamId: TeamId,
+    matchId: AppointmentId,
+  ): Promise<Result<{ match: MatchSummary; ratings: MatchRatingView[]; revision: Revision }, MatchServiceError>> {
+    const summary = this.#readModels.teamSummary(teamId);
+    const revision = this.#readModels.revision(teamId);
+    if (!summary || revision === undefined) return err({ type: 'TeamNotFound', teamId });
+    if (summary.deletedAt !== null) return err({ type: 'TeamDeleted' });
+
+    const team = this.#readModels.activeTeam(teamId);
+    if (!team) return err({ type: 'TeamNotFound', teamId });
+
+    const detail = team.appointmentDetail(matchId);
+    if (!detail || detail.appointment.type !== 'match') return err({ type: 'AppointmentNotFound', appointmentId: matchId });
+
+    return ok({ match: detail.appointment, ratings: detail.ratings, revision });
+  }
+
+  /** Ein Feld einer Spielbewertung ändern. */
+  async changeRatingField(
+    teamId: TeamId,
+    matchId: AppointmentId,
+    playerId: PlayerId,
+    change: MatchRatingFieldChange,
+  ): Promise<Result<MatchWritten, MatchServiceError>> {
+    const saved = await this.#retryOnConflict(async () => {
+      const loaded = await this.#repository.load(teamId);
+      if (loaded.isErr()) return err(loaded.error);
+      const { team, revision } = loaded.value;
+
+      let result: Result<void, DomainError>;
+      switch (change.field) {
+        case 'participation':
+          result = team.recordParticipation(matchId, playerId, change.value, change.previous);
+          break;
+        case 'grade':
+          result =
+            change.value === null
+              ? team.withdrawPerformanceGrade(matchId, playerId, change.previous)
+              : team.gradePerformance(matchId, playerId, change.value, change.previous);
+          break;
+        case 'fairness':
+          result =
+            change.value === null
+              ? team.withdrawFairnessGrade(matchId, playerId, change.previous)
+              : team.gradeFairness(matchId, playerId, change.value, change.previous);
+          break;
+      }
+      if (result.isErr()) return err(result.error);
 
       return this.#repository.save(teamId, team, revision);
     });
