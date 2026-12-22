@@ -19,10 +19,12 @@ import { TrainerSettingsFiles } from './repositories/trainerSettings.ts';
 import sessionRoutes from './routes/session.ts';
 import settingsRoutes from './routes/settings.ts';
 import squadRoutes from './routes/squad.ts';
+import matchRoutes from './routes/matches.ts';
 import systemRoutes from './routes/system.ts';
 import teamRoutes from './routes/teams.ts';
 import { SettingsService } from './services/settingsService.ts';
 import { SquadService } from './services/squadService.ts';
+import { MatchService } from './services/matchService.ts';
 import { TeamService } from './services/teamService.ts';
 import { TrainerDirectory } from './services/trainerDirectory.ts';
 
@@ -70,6 +72,12 @@ async function app(fastify: FastifyInstance, opts: AppOptions) {
     appointmentFiles: new AppointmentFiles(fileStore),
   });
 
+  const matches = new MatchService({
+    repository: opts.teamRepository ?? new KurrentTeamRepository(fastify.kurrentDb),
+    waitForRevision: (teamId, revision) => fastify.projection.waitForRevision(teamId, revision),
+    readModels: fastify.readModels,
+  });
+
   await fastify.register(rateLimit, { global: false });
   await fastify.register(authentication, { sessionKey: fastify.config.sessionKey, trainers });
 
@@ -99,6 +107,11 @@ async function app(fastify: FastifyInstance, opts: AppOptions) {
   await fastify.register(squadRoutes, {
     prefix: API_PREFIX,
     squad,
+    projection: fastify.projection,
+  });
+  await fastify.register(matchRoutes, {
+    prefix: API_PREFIX,
+    matches,
     projection: fastify.projection,
   });
 }
