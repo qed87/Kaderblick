@@ -20,11 +20,13 @@ import sessionRoutes from './routes/session.ts';
 import settingsRoutes from './routes/settings.ts';
 import squadRoutes from './routes/squad.ts';
 import matchRoutes from './routes/matches.ts';
+import trainingRoutes from './routes/trainings.ts';
 import systemRoutes from './routes/system.ts';
 import teamRoutes from './routes/teams.ts';
 import { SettingsService } from './services/settingsService.ts';
 import { SquadService } from './services/squadService.ts';
 import { MatchService } from './services/matchService.ts';
+import { TrainingService } from './services/trainingService.ts';
 import { TeamService } from './services/teamService.ts';
 import { TrainerDirectory } from './services/trainerDirectory.ts';
 
@@ -113,6 +115,16 @@ async function app(fastify: FastifyInstance, opts: AppOptions) {
   await fastify.register(matchRoutes, {
     prefix: API_PREFIX,
     matches,
+    projection: fastify.projection,
+  });
+  const trainings = new TrainingService({
+    repository: opts.teamRepository ?? new KurrentTeamRepository(fastify.kurrentDb),
+    waitForRevision: (teamId, revision) => fastify.projection.waitForRevision(teamId, revision),
+    readModels: fastify.readModels,
+  });
+  await fastify.register(trainingRoutes, {
+    prefix: API_PREFIX,
+    trainings,
     projection: fastify.projection,
   });
 }
