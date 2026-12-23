@@ -159,3 +159,29 @@ Feature: Managing matches
       And "max.muster@example.org" is logged in
       When the trainer deletes the match 99999999-9999-4999-8999-999999999999 of team 1
       Then the response is an error "AppointmentNotFound" with status 404
+
+
+  Rule: Match ratings are read and changed
+
+    Scenario: Reading the ratings of a match
+      Given the teams:
+        | teamId | name | season  |
+        | 1      | U19  | 2026_27 |
+      And team 1 has the matches:
+        | matchId                              | date       |
+        | 11111111-1111-4111-8111-111111111111 | 2026-08-15 |
+      And "max.muster@example.org" is logged in
+      When the trainer lists the ratings of match 11111111-1111-4111-8111-111111111111 of team 1
+      Then the response status is 200
+      And the ratings are an empty list
+
+    Scenario: Changing the participation of a player
+      Given the teams:
+        | teamId | name | season  |
+        | 1      | U19  | 2026_27 |
+      And team 1 has the matches:
+        | matchId                              | date       |
+        | 11111111-1111-4111-8111-111111111111 | 2026-08-15 |
+      And "max.muster@example.org" is logged in
+      When the trainer changes the field "participation" of player 33333333-3333-4333-8333-333333333333 in match 11111111-1111-4111-8111-111111111111 of team 1 from null to "starting"
+      Then the response status is 200

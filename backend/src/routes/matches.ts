@@ -4,7 +4,7 @@ import { problemDetailsSchema } from '../plugins/errorHandler.ts';
 import type { Projection } from '../projections/projection.ts';
 import { competitionSchema, venueSchema } from '../schemas/fieldValues.ts';
 import { appointmentIdSchema, teamIdSchema } from '../schemas/ids.ts';
-import type { MatchFieldChange, MatchService, MatchServiceError, MatchWritten } from '../services/matchService.ts';
+import type { MatchFieldChange, MatchRatingFieldChange, MatchService, MatchServiceError, MatchWritten } from '../services/matchService.ts';
 import { replyNotModified, revisionTag, sendTeamError, setWritten } from './teamResponses.ts';
 
 const teamParamsSchema = z.object({ teamId: z.coerce.number().pipe(teamIdSchema) });
@@ -17,6 +17,12 @@ const newMatchSchema = z.strictObject({
   venue: venueSchema.nullable().optional(),
   competition: competitionSchema.nullable().optional(),
 });
+
+const ratingChangeSchema = z.discriminatedUnion('field', [
+  z.strictObject({ field: z.literal('participation'), value: z.enum(['starting', 'substitute', 'absent']), previous: z.enum(['starting', 'substitute', 'absent']).nullable() }),
+  z.strictObject({ field: z.literal('grade'), value: z.number().min(1).max(6).nullable(), previous: z.number().nullable() }),
+  z.strictObject({ field: z.literal('fairness'), value: z.number().min(1).max(6).nullable(), previous: z.number().nullable() }),
+]);
 
 const matchChangeSchema = z.discriminatedUnion('field', [
   z.strictObject({ field: z.literal('date'), value: z.string().date(), previous: z.string() }),
@@ -44,6 +50,15 @@ const matchSummarySchema = z.object({
   outcome: z.enum(['win', 'draw', 'loss']).nullable(),
   ratedCount: z.number().int(),
   hasNotes: z.boolean(),
+});
+
+const matchRatingSchema = z.object({
+  playerId: z.string().uuid(),
+  participation: z.enum(['starting', 'substitute', 'absent']).nullable(),
+  grade: z.number().nullable(),
+  fairness: z.number().nullable(),
+  counts: z.boolean(),
+  hasComment: z.boolean(),
 });
 
 const errors = {
@@ -155,6 +170,49 @@ const matchRoutes: FastifyPluginAsyncZod<MatchRoutesOptions> = async (fastify, o
       const deleted = await opts.matches.deleteMatch(request.params.teamId, request.params.matchId);
       if (deleted.isErr()) return sendTeamError(request, reply, deleted.error);
       return reply.code(204).send(null);
+    },
+  );
+
+  fastify.get(
+    '/teams/:teamId/matches/:matchId/ratings',
+    {
+      schema: {
+        summary: 'Bewertungen eines Spieltags',
+        params: matchParamsSchema,
+        response: { 200: z.array(matchRatingSchema), 304: z.null(), ...errors },
+      },
+    },
+    async (request, reply) => {
+      const result = await opts.matches.readMatchDetail(request.params.teamId, request.params.matchId);
+      if (result.isErr()) return sendTeamError(request, reply, result.error);
+      if (replyNotModified(request, reply, revisionTag(result.value.revision))) return reply;
+      return result.value.ratings;
+    },
+  );
+
+  fastify.patch(
+    '/teams/:teamId/matches/:matchId/ratings/:playerId',
+    {
+      schema: {
+        summary: 'Ein Feld einer Spielbewertung ändern',
+        params: matchParamsSchema.extend({ playerId: z.string().uuid() }),
+        body: ratingChangeSchema,
+        response: { 200: matchRatingSchema, ...errors },
+      },
+    },
+    async (request, reply) => {
+      const { teamId, matchId, playerId } = request.params;
+      const written = await opts.matches.changeRatingField(teamId, matchId, playerId, request.body);
+      if (written.isErr()) return sendTeamError(request, reply, written.error);
+
+      const detail = await opts.matches.readMatchDetail(teamId, matchId);
+      if (detail.isErr()) return sendTeamError(request, reply, detail.error);
+
+      const rating = detail.value.ratings.find((r) => r.playerId === playerId);
+      if (!rating) return sendTeamError(request, reply, { type: 'AppointmentNotFound', appointmentId: matchId });
+
+      setWritten(reply, written.value);
+      return rating;
     },
   );
 };
