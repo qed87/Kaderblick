@@ -200,6 +200,23 @@ const matchRoutes: FastifyPluginAsyncZod<MatchRoutesOptions> = async (fastify, o
     },
   );
 
+  fastify.post(
+    '/teams/:teamId/matches/:matchId/all-starting',
+    {
+      schema: {
+        summary: 'Alle aktiven Kaderspieler auf Startelf setzen, für die noch nichts erfasst ist',
+        params: matchParamsSchema,
+        response: { 200: z.object({ revision: z.string() }), ...errors },
+      },
+    },
+    async (request, reply) => {
+      const written = await opts.matches.markAllStarting(request.params.teamId, request.params.matchId);
+      if (written.isErr()) return sendTeamError(request, reply, written.error);
+      setWritten(reply, written.value);
+      return { revision: written.value.revision };
+    },
+  );
+
   fastify.patch(
     '/teams/:teamId/matches/:matchId/ratings/:playerId',
     {
