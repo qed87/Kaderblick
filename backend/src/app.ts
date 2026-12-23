@@ -121,6 +121,7 @@ async function app(fastify: FastifyInstance, opts: AppOptions) {
     repository: opts.teamRepository ?? new KurrentTeamRepository(fastify.kurrentDb),
     waitForRevision: (teamId, revision) => fastify.projection.waitForRevision(teamId, revision),
     readModels: fastify.readModels,
+    appointmentFiles: new AppointmentFiles(fileStore),
   });
   await fastify.register(trainingRoutes, {
     prefix: API_PREFIX,

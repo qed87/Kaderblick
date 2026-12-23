@@ -4,7 +4,7 @@ import { problemDetailsSchema } from '../plugins/errorHandler.ts';
 import type { Projection } from '../projections/projection.ts';
 import { focusSchema } from '../schemas/fieldValues.ts';
 import { appointmentIdSchema, teamIdSchema } from '../schemas/ids.ts';
-import type { TrainingService, TrainingServiceError, TrainingWritten } from '../services/trainingService.ts';
+import type { TrainingFieldChange, TrainingRatingFieldChange, TrainingService, TrainingServiceError, TrainingWritten } from '../services/trainingService.ts';
 import { replyNotModified, revisionTag, sendTeamError, setWritten } from './teamResponses.ts';
 
 const teamParamsSchema = z.object({ teamId: z.coerce.number().pipe(teamIdSchema) });
@@ -98,6 +98,155 @@ const trainingRoutes: FastifyPluginAsyncZod<TrainingRoutesOptions> = async (fast
       if (result.isErr()) return sendTeamError(request, reply, result.error);
       if (replyNotModified(request, reply, revisionTag(result.value.revision))) return reply;
       return result.value.training;
+    },
+  );
+
+  fastify.patch(
+    '/teams/:teamId/trainings/:trainingId',
+    {
+      schema: {
+        summary: 'Ein Feld des Trainings ändern',
+        params: trainingParamsSchema,
+        body: z.discriminatedUnion('field', [
+          z.strictObject({ field: z.literal('date'), value: z.string().date(), previous: z.string() }),
+          z.strictObject({ field: z.literal('duration'), value: z.number().int().min(1).max(600), previous: z.number().int() }),
+          z.strictObject({ field: z.literal('topic'), value: z.string().nullable(), previous: z.string().nullable() }),
+          z.strictObject({ field: z.literal('focus'), value: focusSchema, previous: focusSchema }),
+        ]),
+        response: { 200: trainingSummarySchema, ...errors },
+      },
+    },
+    async (request, reply) => {
+      const { teamId, trainingId } = request.params;
+      const written = await opts.trainings.changeTrainingField(teamId, trainingId, request.body);
+      if (written.isErr()) return sendTeamError(request, reply, written.error);
+
+      const read = await opts.trainings.readTraining(teamId, trainingId);
+      if (read.isErr()) return sendTeamError(request, reply, read.error);
+
+      setWritten(reply, written.value);
+      return read.value.training;
+    },
+  );
+
+  fastify.delete(
+    '/teams/:teamId/trainings/:trainingId',
+    {
+      schema: {
+        summary: 'Training löschen',
+        params: trainingParamsSchema,
+        response: { 204: z.null(), ...errors },
+      },
+    },
+    async (request, reply) => {
+      const deleted = await opts.trainings.deleteTraining(request.params.teamId, request.params.trainingId);
+      if (deleted.isErr()) return sendTeamError(request, reply, deleted.error);
+      return reply.code(204).send(null);
+    },
+  );
+
+  fastify.get(
+    '/teams/:teamId/trainings/:trainingId/ratings',
+    {
+      schema: {
+        summary: 'Bewertungen eines Trainings',
+        params: trainingParamsSchema,
+        response: { 200: z.array(z.object({ playerId: z.string().uuid() })), 304: z.null(), ...errors },
+      },
+    },
+    async (request, reply) => {
+      const result = await opts.trainings.readTrainingDetail(request.params.teamId, request.params.trainingId);
+      if (result.isErr()) return sendTeamError(request, reply, result.error);
+      if (replyNotModified(request, reply, revisionTag(result.value.revision))) return reply;
+      return result.value.ratings;
+    },
+  );
+
+  fastify.patch(
+    '/teams/:teamId/trainings/:trainingId/ratings/:playerId',
+    {
+      schema: {
+        summary: 'Ein Feld einer Trainingsbewertung ändern',
+        params: trainingParamsSchema.extend({ playerId: z.string().uuid() }),
+        body: z.discriminatedUnion('field', [
+          z.strictObject({ field: z.literal('attendance'), value: z.enum(['present', 'late', 'excused', 'unexcused']), previous: z.enum(['present', 'late', 'excused', 'unexcused']).nullable() }),
+          z.strictObject({ field: z.literal('grade'), value: z.number().nullable(), previous: z.number().nullable() }),
+          z.strictObject({ field: z.literal('fairness'), value: z.number().nullable(), previous: z.number().nullable() }),
+        ]),
+        response: { 200: z.object({ playerId: z.string().uuid() }), ...errors },
+      },
+    },
+    async (request, reply) => {
+      const { teamId, trainingId, playerId } = request.params;
+      const written = await opts.trainings.changeRatingField(teamId, trainingId, playerId, request.body);
+      if (written.isErr()) return sendTeamError(request, reply, written.error);
+
+      const detail = await opts.trainings.readTrainingDetail(teamId, trainingId);
+      if (detail.isErr()) return sendTeamError(request, reply, detail.error);
+
+      const rating = detail.value.ratings.find((r) => r.playerId === playerId);
+      if (!rating) return sendTeamError(request, reply, { type: 'AppointmentNotFound', appointmentId: trainingId });
+
+      setWritten(reply, written.value);
+      return rating;
+    },
+  );
+
+  fastify.post(
+    '/teams/:teamId/trainings/:trainingId/all-present',
+    {
+      schema: {
+        summary: 'Alle aktiven Kaderspieler auf Anwesend setzen, für die noch nichts erfasst ist',
+        params: trainingParamsSchema,
+        response: { 200: z.object({ revision: z.string() }), ...errors },
+      },
+    },
+    async (request, reply) => {
+      const written = await opts.trainings.markAllPresent(request.params.teamId, request.params.trainingId);
+      if (written.isErr()) return sendTeamError(request, reply, written.error);
+      setWritten(reply, written.value);
+      return { revision: written.value.revision };
+    },
+  );
+
+  fastify.put(
+    '/teams/:teamId/trainings/:trainingId/notes',
+    {
+      schema: {
+        summary: 'Notiz eines Trainings schreiben',
+        params: trainingParamsSchema,
+        body: z.object({ notes: z.string() }),
+        response: { 200: z.object({ revision: z.string() }), ...errors },
+      },
+    },
+    async (request, reply) => {
+      const written = await opts.trainings.writeNotes(request.params.teamId, request.params.trainingId, request.body.notes);
+      if (written.isErr()) return sendTeamError(request, reply, written.error);
+      setWritten(reply, written.value);
+      return { revision: written.value.revision };
+    },
+  );
+
+  fastify.put(
+    '/teams/:teamId/trainings/:trainingId/ratings/:playerId/comment',
+    {
+      schema: {
+        summary: 'Kommentar einer Trainingsbewertung schreiben',
+        params: trainingParamsSchema.extend({ playerId: z.string().uuid() }),
+        body: z.object({ comment: z.string() }),
+        response: { 200: z.object({ revision: z.string() }), ...errors },
+      },
+    },
+    async (request, reply) => {
+      const written = await opts.trainings.writeComment(
+        request.params.teamId,
+        request.params.trainingId,
+        request.params.playerId,
+        request.body.comment,
+      );
+      if (written.isErr()) return sendTeamError(request, reply, written.error);
+      setWritten(reply, written.value);
+      return { revision: written.value.revision };
     },
   );
 };
