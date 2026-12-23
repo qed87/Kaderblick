@@ -185,7 +185,7 @@ export class MatchService {
     return ok(await this.#waitFor(teamId, saved.value));
   }
 
-  /** Spieltag löschen. Zugehörige Dateien werden in einem späteren Schritt aufgeräumt. */
+  /** Spieltag löschen und zugehörige Dateien (Notizen, Kommentare) aufräumen. */
   async deleteMatch(teamId: TeamId, matchId: AppointmentId): Promise<Result<MatchWritten, MatchServiceError>> {
     const saved = await this.#retryOnConflict(async () => {
       const loaded = await this.#repository.load(teamId);
@@ -199,7 +199,12 @@ export class MatchService {
     });
     if (saved.isErr()) return err(saved.error);
 
-    return ok(await this.#waitFor(teamId, saved.value));
+    const written = await this.#waitFor(teamId, saved.value);
+
+    const filesRemoved = await this.#appointmentFiles.removeAppointment(teamId, matchId);
+    if (filesRemoved.isErr()) return err(filesRemoved.error);
+
+    return ok(written);
   }
 
   /** Detail eines Spieltags inklusive der Bewertungen, für die etwas erfasst ist. */
