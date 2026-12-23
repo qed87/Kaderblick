@@ -7,7 +7,7 @@ import type { MatchRatingView, MatchSummary } from '../projections/teamReadModel
 import type { FileStoreError } from '../repositories/fileStore.ts';
 import type { Revision, TeamRepository, TeamRepositoryError } from '../repositories/teamRepository.ts';
 import type { AppointmentId, PlayerId, TeamId } from '../schemas/ids.ts';
-import type { Competition, Participation, Venue } from '../schemas/fieldValues.ts';
+import type { Card, Competition, Participation, Venue } from '../schemas/fieldValues.ts';
 
 export type MatchWriteError = DomainError | TeamRepositoryError | FileStoreError;
 
@@ -37,6 +37,10 @@ export type MatchRatingFieldChange =
   | { field: 'participation'; value: Participation; previous: Participation | null }
   | { field: 'grade'; value: number | null; previous: number | null }
   | { field: 'fairness'; value: number | null; previous: number | null };
+  | { field: 'goals'; value: number; previous: number }
+  | { field: 'assists'; value: number; previous: number }
+  | { field: 'saves'; value: number; previous: number }
+  | { field: 'card'; value: Card | null; previous: Card | null };
 
 export type MatchServiceDependencies = {
   repository: TeamRepository;
@@ -239,6 +243,21 @@ export class MatchService {
             change.value === null
               ? team.withdrawFairnessGrade(matchId, playerId, change.previous)
               : team.gradeFairness(matchId, playerId, change.value, change.previous);
+          break;
+        case 'goals':
+          result = team.recordGoals(matchId, playerId, change.value, change.previous);
+          break;
+        case 'assists':
+          result = team.recordAssists(matchId, playerId, change.value, change.previous);
+          break;
+        case 'saves':
+          result = team.recordSaves(matchId, playerId, change.value, change.previous);
+          break;
+        case 'card':
+          result =
+            change.value === null
+              ? team.withdrawCard(matchId, playerId, change.previous!, change.previous !== null)
+              : team.showCard(matchId, playerId, change.value, change.previous !== null);
           break;
       }
       if (result.isErr()) return err(result.error);

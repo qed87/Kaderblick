@@ -185,3 +185,15 @@ Feature: Managing matches
       And "max.muster@example.org" is logged in
       When the trainer changes the field "participation" of player 33333333-3333-4333-8333-333333333333 in match 11111111-1111-4111-8111-111111111111 of team 1 from null to "starting"
       Then the response status is 200
+
+
+    Scenario: Recording goals for a player
+      Given the teams:
+        | teamId | name | season  |
+        | 1      | U19  | 2026_27 |
+      And team 1 has the matches:
+        | matchId                              | date       |
+        | 11111111-1111-4111-8111-111111111111 | 2026-08-15 |
+      And "max.muster@example.org" is logged in
+      When the trainer changes the field "goals" of player 33333333-3333-4333-8333-333333333333 in match 11111111-1111-4111-8111-111111111111 of team 1 from 0 to 2
+      Then the response status is 200
