@@ -276,6 +276,23 @@ export class MatchService {
     return ok(await this.#waitFor(teamId, saved.value));
   }
 
+  /** „Alle Startelf“ für alle aktiven Kaderspieler ohne erfassten Einsatz. */
+  async markAllStarting(teamId: TeamId, matchId: AppointmentId): Promise<Result<MatchWritten, MatchServiceError>> {
+    const saved = await this.#retryOnConflict(async () => {
+      const loaded = await this.#repository.load(teamId);
+      if (loaded.isErr()) return err(loaded.error);
+      const { team, revision } = loaded.value;
+
+      const marked = team.markAllStarting(matchId);
+      if (marked.isErr()) return err(marked.error);
+
+      return this.#repository.save(teamId, team, revision);
+    });
+    if (saved.isErr()) return err(saved.error);
+
+    return ok(await this.#waitFor(teamId, saved.value));
+  }
+
   async #retryOnConflict(attempt: () => Promise<Result<Revision, MatchServiceError>>): Promise<Result<Revision, MatchServiceError>> {
     const first = await attempt();
     if (first.isErr() && first.error.type === 'ConcurrencyConflict') return attempt();
