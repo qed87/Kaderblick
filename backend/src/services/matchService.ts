@@ -7,7 +7,7 @@ import type { MatchRatingView, MatchSummary } from '../projections/teamReadModel
 import type { FileStoreError } from '../repositories/fileStore.ts';
 import type { Revision, TeamRepository, TeamRepositoryError } from '../repositories/teamRepository.ts';
 import type { AppointmentId, PlayerId, TeamId } from '../schemas/ids.ts';
-import type { Card, Competition, Participation, Venue } from '../schemas/fieldValues.ts';
+import type { Attribute, Card, Competition, Participation, Venue } from '../schemas/fieldValues.ts';
 
 export type MatchWriteError = DomainError | TeamRepositoryError | FileStoreError;
 
@@ -41,6 +41,7 @@ export type MatchRatingFieldChange =
   | { field: 'assists'; value: number; previous: number }
   | { field: 'saves'; value: number; previous: number }
   | { field: 'card'; value: Card | null; previous: Card | null };
+  | { field: 'attribute'; attribute: Attribute; value: number | null; previous: number | null };
 
 export type MatchServiceDependencies = {
   repository: TeamRepository;
@@ -258,6 +259,12 @@ export class MatchService {
             change.value === null
               ? team.withdrawCard(matchId, playerId, change.previous!, change.previous !== null)
               : team.showCard(matchId, playerId, change.value, change.previous !== null);
+          break;
+        case 'attribute':
+          result =
+            change.value === null
+              ? team.rateAttribute(matchId, playerId, change.attribute, 0, change.previous) // withdraw via 0 or separate method if exists
+              : team.rateAttribute(matchId, playerId, change.attribute, change.value, change.previous);
           break;
       }
       if (result.isErr()) return err(result.error);

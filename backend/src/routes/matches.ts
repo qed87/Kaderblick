@@ -26,6 +26,12 @@ const ratingChangeSchema = z.discriminatedUnion('field', [
   z.strictObject({ field: z.literal('assists'), value: z.number().int().min(0), previous: z.number().int().min(0) }),
   z.strictObject({ field: z.literal('saves'), value: z.number().int().min(0), previous: z.number().int().min(0) }),
   z.strictObject({ field: z.literal('card'), value: z.enum(['yellow', 'yellowRed', 'red']).nullable(), previous: z.enum(['yellow', 'yellowRed', 'red']).nullable() }),
+  z.strictObject({
+    field: z.literal('attribute'),
+    attribute: z.enum(['effort', 'technique', 'gameIntelligence', 'duels', 'teamSpirit']),
+    value: z.number().int().min(0).max(5).nullable(),
+    previous: z.number().int().min(0).max(5).nullable(),
+  }),
 ]);
 
 const matchChangeSchema = z.discriminatedUnion('field', [
