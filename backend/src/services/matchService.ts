@@ -4,6 +4,7 @@ import type { DomainError } from '../domain/errors.ts';
 import { Team } from '../domain/team.ts';
 import type { ReadModels } from '../projections/readModels.ts';
 import type { MatchRatingView, MatchSummary } from '../projections/teamReadModel.ts';
+import type { AppointmentFiles } from '../repositories/appointmentFiles.ts';
 import type { FileStoreError } from '../repositories/fileStore.ts';
 import type { Revision, TeamRepository, TeamRepositoryError } from '../repositories/teamRepository.ts';
 import type { AppointmentId, PlayerId, TeamId } from '../schemas/ids.ts';
@@ -47,6 +48,7 @@ export type MatchServiceDependencies = {
   repository: TeamRepository;
   waitForRevision: WaitForRevision;
   readModels: Pick<ReadModels, 'teamSummary' | 'activeTeam' | 'revision'>;
+  appointmentFiles: AppointmentFiles;
 };
 
 /**
@@ -59,10 +61,13 @@ export class MatchService {
   readonly #waitForRevision: WaitForRevision;
   readonly #readModels: MatchServiceDependencies['readModels'];
 
+  readonly #appointmentFiles: AppointmentFiles;
+
   constructor(deps: MatchServiceDependencies) {
     this.#repository = deps.repository;
     this.#waitForRevision = deps.waitForRevision;
     this.#readModels = deps.readModels;
+    this.#appointmentFiles = deps.appointmentFiles;
   }
 
   /** Liste der Spieltage eines nicht gelöschten Teams, sortiert nach Datum. */
@@ -290,6 +295,47 @@ export class MatchService {
     });
     if (saved.isErr()) return err(saved.error);
 
+    return ok(await this.#waitFor(teamId, saved.value));
+  }
+
+  async writeNotes(teamId: TeamId, matchId: AppointmentId, notes: string): Promise<Result<MatchWritten, MatchServiceError>> {
+    const saved = await this.#retryOnConflict(async () => {
+      const loaded = await this.#repository.load(teamId);
+      if (loaded.isErr()) return err(loaded.error);
+      const { team, revision } = loaded.value;
+
+      const written = team.writeAppointmentNotes(matchId);
+      if (written.isErr()) return err(written.error);
+
+      const file = await this.#appointmentFiles.writeNotes(teamId, matchId, notes);
+      if (file.isErr()) return err(file.error);
+
+      return this.#repository.save(teamId, team, revision);
+    });
+    if (saved.isErr()) return err(saved.error);
+    return ok(await this.#waitFor(teamId, saved.value));
+  }
+
+  async writeComment(
+    teamId: TeamId,
+    matchId: AppointmentId,
+    playerId: PlayerId,
+    comment: string,
+  ): Promise<Result<MatchWritten, MatchServiceError>> {
+    const saved = await this.#retryOnConflict(async () => {
+      const loaded = await this.#repository.load(teamId);
+      if (loaded.isErr()) return err(loaded.error);
+      const { team, revision } = loaded.value;
+
+      const written = team.writeRatingComment(matchId, playerId);
+      if (written.isErr()) return err(written.error);
+
+      const file = await this.#appointmentFiles.writeComment(teamId, matchId, playerId, comment);
+      if (file.isErr()) return err(file.error);
+
+      return this.#repository.save(teamId, team, revision);
+    });
+    if (saved.isErr()) return err(saved.error);
     return ok(await this.#waitFor(teamId, saved.value));
   }
 
