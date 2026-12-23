@@ -22,6 +22,10 @@ const ratingChangeSchema = z.discriminatedUnion('field', [
   z.strictObject({ field: z.literal('participation'), value: z.enum(['starting', 'substitute', 'absent']), previous: z.enum(['starting', 'substitute', 'absent']).nullable() }),
   z.strictObject({ field: z.literal('grade'), value: z.number().min(1).max(6).nullable(), previous: z.number().nullable() }),
   z.strictObject({ field: z.literal('fairness'), value: z.number().min(1).max(6).nullable(), previous: z.number().nullable() }),
+  z.strictObject({ field: z.literal('goals'), value: z.number().int().min(0), previous: z.number().int().min(0) }),
+  z.strictObject({ field: z.literal('assists'), value: z.number().int().min(0), previous: z.number().int().min(0) }),
+  z.strictObject({ field: z.literal('saves'), value: z.number().int().min(0), previous: z.number().int().min(0) }),
+  z.strictObject({ field: z.literal('card'), value: z.enum(['yellow', 'yellowRed', 'red']).nullable(), previous: z.enum(['yellow', 'yellowRed', 'red']).nullable() }),
 ]);
 
 const matchChangeSchema = z.discriminatedUnion('field', [
