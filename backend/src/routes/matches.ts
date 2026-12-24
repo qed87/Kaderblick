@@ -242,7 +242,7 @@ const matchRoutes: FastifyPluginAsyncZod<MatchRoutesOptions> = async (fastify, o
   );
 
   fastify.post(
-    '/teams/:teamId/matches/:matchId/all-starting',
+    '/teams/:teamId/matches/:matchId/mark-all-starting',
     {
       schema: {
         summary: 'Alle aktiven Kaderspieler auf Startelf setzen, für die noch nichts erfasst ist',
@@ -255,6 +255,22 @@ const matchRoutes: FastifyPluginAsyncZod<MatchRoutesOptions> = async (fastify, o
       if (written.isErr()) return sendTeamError(request, reply, written.error);
       setWritten(reply, written.value);
       return { revision: written.value.revision };
+    },
+  );
+
+  fastify.delete(
+    '/teams/:teamId/matches/:matchId/ratings/:playerId',
+    {
+      schema: {
+        summary: 'Bewertung zurücksetzen, Kommentar bleibt',
+        params: matchParamsSchema.extend({ playerId: z.string().uuid() }),
+        response: { 204: z.null(), ...errors },
+      },
+    },
+    async (request, reply) => {
+      const deleted = await opts.matches.resetRating(request.params.teamId, request.params.matchId, request.params.playerId);
+      if (deleted.isErr()) return sendTeamError(request, reply, deleted.error);
+      return reply.code(204).send(null);
     },
   );
 
