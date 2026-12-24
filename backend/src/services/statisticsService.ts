@@ -1,5 +1,6 @@
 import { err, ok, type Result } from 'neverthrow';
 import type { DomainError } from '../domain/errors.ts';
+import type { PlayerFiles } from '../repositories/playerFiles.ts';
 import { calculateStatistics, type Statistics, type StatisticsFilter } from '../domain/statistics.ts';
 import type { ReadModels } from '../projections/readModels.ts';
 import type { Revision } from '../repositories/teamRepository.ts';
@@ -9,13 +10,17 @@ export type StatisticsServiceError = DomainError;
 
 export type StatisticsServiceDependencies = {
   readModels: Pick<ReadModels, 'teamSummary' | 'activeTeam' | 'revision'>;
+  playerFiles: PlayerFiles;
 };
 
 export class StatisticsService {
   readonly #readModels: StatisticsServiceDependencies['readModels'];
 
+  readonly #playerFiles: PlayerFiles;
+
   constructor(deps: StatisticsServiceDependencies) {
     this.#readModels = deps.readModels;
+    this.#playerFiles = deps.playerFiles;
   }
 
   async getStatistics(
@@ -36,6 +41,19 @@ export class StatisticsService {
     );
 
     const statistics = calculateStatistics(appointments, details, team.squad(), filter);
+
+    // Namen aus den Profilen ergänzen
+    for (const player of statistics.players) {
+      const profile = await this.#playerFiles.readProfile(player.playerId);
+      if (profile.isOk() && profile.value) {
+        (player as any).firstName = profile.value.firstName;
+        (player as any).lastName = profile.value.lastName;
+      } else {
+        (player as any).firstName = '';
+        (player as any).lastName = 'Gelöschter Spieler';
+      }
+    }
+
     return ok({ statistics, revision });
   }
 }
