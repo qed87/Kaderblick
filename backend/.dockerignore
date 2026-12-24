@@ -1,0 +1,7 @@
+# Nur, was der Build braucht: So gelangen weder Secrets noch Exportdateien in den Kontext.
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!tsconfig.build.json
+!src
