@@ -1,5 +1,7 @@
 import { err, ok, type Result } from 'neverthrow';
 import type { DomainError } from '../domain/errors.ts';
+import type { AppointmentFiles } from '../repositories/appointmentFiles.ts';
+import type { PlayerFiles } from '../repositories/playerFiles.ts';
 import { buildRatingsCsv } from '../domain/csvExport.ts';
 import type { ReadModels } from '../projections/readModels.ts';
 import type { TeamId } from '../schemas/ids.ts';
@@ -8,13 +10,20 @@ export type CsvServiceError = DomainError;
 
 export type CsvServiceDependencies = {
   readModels: Pick<ReadModels, 'teamSummary' | 'activeTeam' | 'revision'>;
+  playerFiles: PlayerFiles;
+  appointmentFiles: AppointmentFiles;
 };
 
 export class CsvService {
   readonly #readModels: CsvServiceDependencies['readModels'];
 
+  readonly #playerFiles: PlayerFiles;
+  readonly #appointmentFiles: AppointmentFiles;
+
   constructor(deps: CsvServiceDependencies) {
     this.#readModels = deps.readModels;
+    this.#playerFiles = deps.playerFiles;
+    this.#appointmentFiles = deps.appointmentFiles;
   }
 
   async exportRatings(
@@ -35,7 +44,17 @@ export class CsvService {
       appointments.map((a) => [a.appointmentId, team.appointmentDetail(a.appointmentId)!]),
     );
 
-    const csv = buildRatingsCsv(appointments, details, team.squad(), new Map(), types, from, to);
+    const profiles = new Map<string, { firstName: string; lastName: string }>();
+    for (const player of team.squad()) {
+      const profile = await this.#playerFiles.readProfile(player.playerId);
+      if (profile.isOk() && profile.value) {
+        profiles.set(player.playerId, { firstName: profile.value.firstName, lastName: profile.value.lastName });
+      } else {
+        profiles.set(player.playerId, { firstName: '', lastName: 'Gelöschter Spieler' });
+      }
+    }
+
+    const csv = buildRatingsCsv(appointments, details, team.squad(), profiles, types, from, to);
     const safeName = summary.name.replace(/[^a-zA-Z0-9_-]/g, '_');
     const filename = `Bewertungen_${safeName}_${summary.season}.csv`;
 

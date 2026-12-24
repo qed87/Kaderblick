@@ -132,6 +132,7 @@ async function app(fastify: FastifyInstance, opts: AppOptions) {
   });
   const statistics = new StatisticsService({
     readModels: fastify.readModels,
+    playerFiles: new PlayerFiles(fileStore),
   });
   await fastify.register(statisticsRoutes, {
     prefix: API_PREFIX,
@@ -139,6 +140,8 @@ async function app(fastify: FastifyInstance, opts: AppOptions) {
   });
   const csv = new CsvService({
     readModels: fastify.readModels,
+    playerFiles: new PlayerFiles(fileStore),
+    appointmentFiles: new AppointmentFiles(fileStore),
   });
   await fastify.register(csvRoutes, {
     prefix: API_PREFIX,
