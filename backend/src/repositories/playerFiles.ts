@@ -1,24 +1,43 @@
 import { err, ok, Result, type ResultAsync } from 'neverthrow';
 import { playerIdSchema, type PlayerId } from '../schemas/ids.ts';
-import { type PlayerProfile, playerProfileSchema } from '../schemas/playerProfile.ts';
+import { type PlayerProfile, playerProfileSchema, type ProfileStatus } from '../schemas/playerProfile.ts';
 import type { FilePath, FileStore, FileStoreError } from './fileStore.ts';
 import type { ImagePair, ImageVariant } from './jpeg.ts';
 
 export type PlayerFilesError = FileStoreError | { type: 'InvalidProfile'; playerId: PlayerId };
 
-/** Profil, wie es ausgeliefert wird: Fehlt `profile.json`, ist der Spieler gelöscht (5.4.6). */
+/** Profil, wie es ausgeliefert wird; fehlt es oder ist es beschädigt, mit Standardwerten (5.4.6). */
 export type DisplayedProfile = {
+  profileStatus: ProfileStatus;
   firstName: string;
   lastName: string;
   birthDate: string | null;
   strongFoot: PlayerProfile['strongFoot'];
 };
 
-const DELETED_PLAYER: DisplayedProfile = { firstName: '', lastName: 'Gelöschter Spieler', birthDate: null, strongFoot: null };
+const DELETED_PLAYER: DisplayedProfile = {
+  profileStatus: 'deleted',
+  firstName: '',
+  lastName: 'Gelöschter Spieler',
+  birthDate: null,
+  strongFoot: null,
+};
+
+/**
+ * Bewusst nicht „Gelöschter Spieler“: Das Profil lässt sich reparieren, ein deshalb aus dem Kader
+ * entfernter Spieler verlöre dagegen seine Bewertungen.
+ */
+export const UNREADABLE_PLAYER: DisplayedProfile = {
+  profileStatus: 'unreadable',
+  firstName: '',
+  lastName: 'Profil nicht lesbar',
+  birthDate: null,
+  strongFoot: null,
+};
 
 /** Setzt für ein fehlendes Profil die Standardwerte ein; die Spielersuche braucht dagegen `null`. */
 export function profileOrDeletedPlayer(profile: PlayerProfile | null): DisplayedProfile {
-  return profile ?? DELETED_PLAYER;
+  return profile ? { profileStatus: 'ok', ...profile } : DELETED_PLAYER;
 }
 
 function playerDir(playerId: PlayerId): FilePath {

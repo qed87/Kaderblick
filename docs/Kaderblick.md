@@ -205,6 +205,7 @@ Der Dialog **Spieler bearbeiten** hat zwei Bereiche:
 
 - Jedes Feld wird sofort gespeichert (siehe „Speichern je Feld“ und „Bearbeitungskonflikt“). Ein vorhandenes Foto lässt sich entfernen, eine Rückennummer löschen. Eine Position lässt sich ändern und entfernen (`removePosition`); der Spieler steht dann unter „Ohne Position“. **Schließen** beendet den Dialog.
 - **Profiländerungen:** Der Service schreibt den geänderten Wert in die Profildatei und danach `PlayerProfileChanged` in jedes Team, in dessen Kader der Spieler ist (siehe [5.3.2](#532-kader)).
+- **Beschädigtes Profil:** Bei `profileStatus` `unreadable` weist der Dialog darauf hin und verlangt Vorname, Name, Geburtsdatum und starken Fuß gemeinsam neu. Gespeichert werden sie in einem Schritt (`PUT /players/{playerId}`). Einzelne Profilfelder zu ändern lehnt das Backend mit `409 ProfileUnreadable` ab, damit kein unvollständiges Profil entsteht.
 - **Kaderänderungen:** Der Service ruft die passende Geschäftsmethode auf (`assignShirtNumber`, `removeShirtNumber`, `changePosition`, `removePosition`, `deactivatePlayer`, `reactivatePlayer`) und speichert das Event.
 - **Inaktiv setzen:** Der Dialog weist darauf hin, dass für inaktive Spieler keine Bewertungen erfasst werden können und bereits erfasste erhalten bleiben.
 - Antwort je Feld: `200` mit dem aktualisierten Kaderspieler.
@@ -642,7 +643,7 @@ Spieltage und Trainings stehen in derselben Datei; die Spalte **Art** unterschei
 
 - Zählt die Leistung nicht (Nicht dabei, Entschuldigt, Unentschuldigt), bleiben alle Leistungswerte leer. Nicht erfasste Einzelwerte bleiben ebenfalls leer.
 - Tore Team und Tore Gegner stehen als Zahlen, damit Excel damit rechnen kann; ohne erfasstes Ergebnis bleiben beide leer. Schwerpunkte stehen als Liste, durch Komma getrennt (z. B. `Technik, Taktik`).
-- Gelöschte Spieler erscheinen als Vorname leer, Name „Gelöschter Spieler“, ohne Kommentar.
+- Gelöschte Spieler erscheinen als Vorname leer, Name „Gelöschter Spieler“, ohne Kommentar. Spieler mit beschädigtem Profil erscheinen als Name „Profil nicht lesbar“, ihr Kommentar bleibt erhalten.
 
 **Format**
 
@@ -1024,10 +1025,17 @@ Fehlende Dateien sind kein Fehler. Beim Ausliefern gelten diese Standardwerte:
 
 | Fehlende Datei | Standardwert |
 |---|---|
-| `profile.json` | Name „Gelöschter Spieler“, kein Geburtsdatum, kein starker Fuß |
+| `profile.json` | Name „Gelöschter Spieler“, kein Geburtsdatum, kein starker Fuß, `profileStatus` `deleted` |
 | Foto | Platzhalterbild im Frontend |
 | Kommentar, Notiz, Trainerangabe | leer |
 | Wappen | Platzhalterbild im Frontend |
+
+**Beschädigte Profildatei:** Ist `profile.json` vorhanden, aber nicht lesbar (kein gültiges JSON oder ungültige Werte), gilt der Spieler nicht als gelöscht. Sonst könnte ein Trainer ihn aus dem Kader entfernen und dabei seine Bewertungen verlieren.
+
+- Vorname leer, Name „Profil nicht lesbar“, kein Geburtsdatum, kein starker Fuß, `profileStatus` `unreadable`. Alle anderen Spieler werden normal ausgeliefert.
+- Rückennummer, Position, Foto und Bewertungen bleiben sichtbar und änderbar, weil sie nicht in der Profildatei stehen.
+- Protokolliert wird ein Fehler mit der `playerId`, nie der Inhalt der Datei.
+- Repariert wird das Profil durch vollständige Neueingabe ([4.2.3](#423-spieler-bearbeiten)) oder aus einem Backup.
 
 #### 5.4.7 Backups
 
@@ -1105,7 +1113,7 @@ Je Team und Spieler:
 | `position` | TW, AB, MF, ST, AR (Allrounder), optional |
 | `active` | aktiv bzw. inaktiv |
 
-Beim Ausliefern ergänzt das Backend aus dem Profil: Name, Vorname, Geburtsdatum, starker Fuß und ob ein Foto vorhanden ist.
+Beim Ausliefern ergänzt das Backend aus dem Profil: Name, Vorname, Geburtsdatum, starker Fuß, ob ein Foto vorhanden ist und den Zustand des Profils (`profileStatus`: `ok`, `deleted`, `unreadable`, siehe [5.4.6](#546-lesen-bei-fehlenden-daten)).
 
 #### 5.5.6 Termine
 
@@ -1292,7 +1300,8 @@ Alle Pfade sind relativ zu `/api/v1`. Die genauen Schemas von Anfragen und Antwo
 | `PATCH` | `/teams/{teamId}/squad/{playerId}` | ein Feld: `shirtNumber`, `position`, `active` ([4.2.3](#423-spieler-bearbeiten)) | `200` |
 | `DELETE` | `/teams/{teamId}/squad/{playerId}` | aus dem Kader entfernen ([4.2.4](#424-aus-dem-kader-entfernen)) | `204` |
 | `GET` | `/players?search=&excludeTeamId=` | Spielersuche, ab 2 Zeichen ([4.2.1](#421-spieler-hinzufügen)) | `200` |
-| `PATCH` | `/players/{playerId}` | ein Profilfeld: `firstName`, `lastName`, `birthDate`, `strongFoot` | `200` |
+| `PATCH` | `/players/{playerId}` | ein Profilfeld: `firstName`, `lastName`, `birthDate`, `strongFoot` | `200`, `409` bei beschädigtem Profil |
+| `PUT` | `/players/{playerId}` | beschädigtes Profil vollständig ersetzen: `{ firstName, lastName, birthDate, strongFoot }` ([4.2.3](#423-spieler-bearbeiten)) | `200` |
 | `GET` | `/players/{playerId}/photo?variant=cropped\|original` | Foto | `200 image/jpeg`, `404` ohne Foto |
 | `PUT` | `/players/{playerId}/photo` | Foto hochladen | `200` |
 | `DELETE` | `/players/{playerId}/photo` | Foto entfernen | `204` |
@@ -1673,6 +1682,5 @@ Die Jobs laufen im Backend-Prozess. Zeitpunkte liegen außerhalb der Backup-Zeit
 
 Offene Punkte, die bei der Umsetzung entstehen, werden hier gesammelt.
 
-- **Beschädigte Profildatei:** Geregelt ist nur die fehlende Datei ([5.4.6](#546-lesen-bei-fehlenden-daten)). Bisher gelten für eine unlesbare `profile.json` dieselben Standardwerte; protokolliert wird die `playerId`.
 - **Eigenschaft zurücknehmen:** Für Noten gibt es `withdraw…`-Methoden, für Sterne nicht. Die API lehnt `value: null` bei `attributes.*` deshalb mit `400` ab.
 - **Geburtsdatum beim Import:** In [4.2.1](#421-spieler-hinzufügen) ist es Pflicht, nach [8.3.2](#832-zuordnung-der-felder) darf es leer bleiben. Das Profil verlangt derzeit ein Datum.

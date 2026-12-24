@@ -5,6 +5,7 @@ import {
   type PlayerFiles,
   type PlayerFilesError,
   profileOrDeletedPlayer,
+  UNREADABLE_PLAYER,
 } from '../repositories/playerFiles.ts';
 import type { ServiceLog } from './serviceLog.ts';
 
@@ -13,7 +14,7 @@ export type SquadPlayerView = SquadEntry & DisplayedProfile & { hasPhoto: boolea
 
 /**
  * Ergänzt Kaderspieler um ihre Profildaten (5.5.5). Eine beschädigte Profildatei macht nicht die
- * ganze Ansicht unlesbar: Für sie gelten die Standardwerte (5.4.6), protokolliert wird nur die ID.
+ * ganze Ansicht unlesbar: Der Spieler erscheint als „Profil nicht lesbar“ (5.4.6), protokolliert wird nur die ID.
  */
 export async function readSquadPlayers(
   entries: readonly SquadEntry[],
@@ -29,7 +30,8 @@ export async function readSquadPlayers(
     }
     const hasPhoto = await files.hasPhoto(entry.playerId);
     if (hasPhoto.isErr()) return err(hasPhoto.error);
-    players.push({ ...entry, ...profileOrDeletedPlayer(profile.unwrapOr(null)), hasPhoto: hasPhoto.value });
+    const displayed = profile.isOk() ? profileOrDeletedPlayer(profile.value) : UNREADABLE_PLAYER;
+    players.push({ ...entry, ...displayed, hasPhoto: hasPhoto.value });
   }
   return ok(players);
 }

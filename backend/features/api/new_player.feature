@@ -37,4 +37,14 @@ Feature: Creating a new player
       And the profile of "Ben" is damaged
       When the trainer lists the squad of team 1
       Then the response status is 200
-      And the last names in the squad are "Anna, Gelöschter Spieler"
+      And the last names in the squad are "Anna, Profil nicht lesbar"
+      And the profile statuses in the squad are "ok, unreadable"
+
+    Scenario: A player with a damaged profile can still be rated
+      Given team 1 has the squad "Ben"
+      And team 1 has the training "Tuesday" on 2026-09-02
+      And the profile of "Ben" is damaged
+      When the trainer changes the rating field "attendance" of "Ben" in the training "Tuesday" from null to "present"
+      Then the response status is 200
+      And the field "lastName" of the rating in the response is "Profil nicht lesbar"
+      And the field "profileStatus" of the rating in the response is "unreadable"

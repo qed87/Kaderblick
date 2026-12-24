@@ -291,6 +291,10 @@ Then('the participation of {string} is {int} percent', function (this: Kaderblic
   assert.equal(found?.training.participationPercent, percent);
 });
 
+Then('the profile statuses in the squad are {string}', function (this: KaderblickWorld, expected: string) {
+  assert.deepEqual(this.response.json<{ profileStatus: string }[]>().map((player) => player.profileStatus), names(expected));
+});
+
 Then('the last names in the squad are {string}', function (this: KaderblickWorld, expected: string) {
   assert.deepEqual(this.response.json<{ lastName: string }[]>().map((player) => player.lastName), names(expected));
 });

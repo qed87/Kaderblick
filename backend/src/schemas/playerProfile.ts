@@ -14,3 +14,7 @@ export const playerProfileSchema = z.object({
   strongFoot: strongFootSchema.nullable(),
 });
 export type PlayerProfile = z.infer<typeof playerProfileSchema>;
+
+/** Ob `profile.json` lesbar ist, fehlt (Spieler gelöscht) oder beschädigt ist (5.4.6). */
+export const profileStatusSchema = z.enum(['ok', 'deleted', 'unreadable']);
+export type ProfileStatus = z.infer<typeof profileStatusSchema>;

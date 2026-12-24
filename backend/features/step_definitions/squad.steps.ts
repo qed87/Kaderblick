@@ -150,10 +150,10 @@ Then('the squad is:', function (this: KaderblickWorld, table: DataTable) {
 Then(
   'the squad contains the deleted player {string}',
   function (this: KaderblickWorld, playerId: string) {
-    const squad = this.response.json<{ playerId: string; lastName: string }[]>();
+    const squad = this.response.json<{ playerId: string; lastName: string; profileStatus: string }[]>();
     const player = squad.find((p) => p.playerId === playerId);
     assert.ok(player);
-    assert.equal(player.lastName, 'Gelöschter Spieler');
+    assert.deepEqual([player.lastName, player.profileStatus], ['Gelöschter Spieler', 'deleted']);
   },
 );
 
