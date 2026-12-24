@@ -1,74 +1,57 @@
 import { err, ok, type Result } from 'neverthrow';
+import { buildRatingsCsv, commentKey, csvFilename, type ExportFilter } from '../domain/csvExport.ts';
 import type { DomainError } from '../domain/errors.ts';
-import type { AppointmentFiles } from '../repositories/appointmentFiles.ts';
-import type { PlayerFiles } from '../repositories/playerFiles.ts';
-import { buildRatingsCsv, commentKey } from '../domain/csvExport.ts';
 import type { ReadModels } from '../projections/readModels.ts';
-import type { TeamRepositoryError } from '../repositories/teamRepository.ts';
+import type { AppointmentFiles } from '../repositories/appointmentFiles.ts';
+import type { PlayerFiles, PlayerFilesError } from '../repositories/playerFiles.ts';
+import type { Revision, TeamRepositoryError } from '../repositories/teamRepository.ts';
 import type { TeamId } from '../schemas/ids.ts';
+import type { ServiceLog } from './serviceLog.ts';
+import { readSquadPlayers } from './squadPlayers.ts';
 
-export type CsvServiceError = DomainError | TeamRepositoryError;
+export type CsvServiceError = DomainError | TeamRepositoryError | PlayerFilesError;
 
 export type CsvServiceDependencies = {
   readModels: Pick<ReadModels, 'teamSummary' | 'activeTeam' | 'revision'>;
   playerFiles: PlayerFiles;
   appointmentFiles: AppointmentFiles;
+  log: ServiceLog;
 };
 
+/** CSV-Export der Bewertungen (4.5.3): Read-Models, ergänzt um Namen und Kommentare aus den Dateien. */
 export class CsvService {
-  readonly #readModels: CsvServiceDependencies['readModels'];
-
-  readonly #playerFiles: PlayerFiles;
-  readonly #appointmentFiles: AppointmentFiles;
+  readonly #deps: CsvServiceDependencies;
 
   constructor(deps: CsvServiceDependencies) {
-    this.#readModels = deps.readModels;
-    this.#playerFiles = deps.playerFiles;
-    this.#appointmentFiles = deps.appointmentFiles;
+    this.#deps = deps;
   }
 
   async exportRatings(
     teamId: TeamId,
-    types: ('match' | 'training')[],
-    from?: string,
-    to?: string,
-  ): Promise<Result<{ csv: string; filename: string }, CsvServiceError>> {
-    const summary = this.#readModels.teamSummary(teamId);
-    if (!summary) return err({ type: 'TeamNotFound', teamId });
-    if (summary.deletedAt !== null) return err({ type: 'TeamDeleted' });
+    filter: ExportFilter,
+  ): Promise<Result<{ csv: string; filename: string; revision: Revision }, CsvServiceError>> {
+    const { readModels, playerFiles, appointmentFiles, log } = this.#deps;
+    const summary = readModels.teamSummary(teamId);
+    const revision = readModels.revision(teamId);
+    if (!summary || revision === undefined) return err({ type: 'TeamNotFound', teamId });
+    const team = readModels.activeTeam(teamId);
+    if (!team) return err({ type: 'TeamDeleted' });
 
-    const team = this.#readModels.activeTeam(teamId);
-    if (!team) return err({ type: 'TeamNotFound', teamId });
+    const players = await readSquadPlayers(team.squad(), playerFiles, log);
+    if (players.isErr()) return err(players.error);
 
-    const appointments = team.appointments();
-    const details = new Map(
-      appointments.map((a) => [a.appointmentId, team.appointmentDetail(a.appointmentId)!]),
-    );
-
-    const profiles = new Map<string, { firstName: string; lastName: string }>();
-    for (const player of team.squad()) {
-      const profile = await this.#playerFiles.readProfile(player.playerId);
-      if (profile.isOk() && profile.value) {
-        profiles.set(player.playerId, { firstName: profile.value.firstName, lastName: profile.value.lastName });
-      } else {
-        profiles.set(player.playerId, { firstName: '', lastName: 'Gelöschter Spieler' });
-      }
-    }
-
+    const details = team.appointmentDetails();
     const comments = new Map<string, string>();
-    for (const appointment of appointments) {
-      for (const rating of details.get(appointment.appointmentId)?.ratings ?? []) {
-        if (rating.hasComment) {
-          const comment = await this.#appointmentFiles.readComment(teamId, appointment.appointmentId, rating.playerId);
-          if (comment.isOk() && comment.value) comments.set(commentKey(appointment.appointmentId, rating.playerId), comment.value);
-        }
+    for (const { appointment, ratings } of details) {
+      for (const { playerId, hasComment } of ratings) {
+        if (!hasComment) continue;
+        const comment = await appointmentFiles.readComment(teamId, appointment.appointmentId, playerId);
+        if (comment.isErr()) return err(comment.error);
+        comments.set(commentKey(appointment.appointmentId, playerId), comment.value);
       }
     }
 
-    const csv = buildRatingsCsv(appointments, details, team.squad(), profiles, comments, types, from, to);
-    const safeName = summary.name.replace(/[^a-zA-Z0-9_-]/g, '_');
-    const filename = `Bewertungen_${safeName}_${summary.season}.csv`;
-
-    return ok({ csv, filename });
+    const csv = buildRatingsCsv(details, players.value, comments, filter);
+    return ok({ csv, filename: csvFilename(summary.name, summary.season), revision });
   }
 }

@@ -9,6 +9,8 @@ import type { ImagePair, ImageVariant } from '../repositories/jpeg.ts';
 import type { TeamFiles } from '../repositories/teamFiles.ts';
 import type { Revision, TeamRepository, TeamRepositoryError } from '../repositories/teamRepository.ts';
 import type { TeamId, TrainerId } from '../schemas/ids.ts';
+import type { ServiceLog } from './serviceLog.ts';
+import { blankToNull } from './texts.ts';
 
 /** Regeln, die mehrere Teams betreffen; der Service prüft sie über die Team-Übersicht (5.2). */
 export type TeamRuleError = { type: 'DuplicateTeam' } | { type: 'LastTeam' };
@@ -46,13 +48,8 @@ export type TeamServiceDependencies = {
   overview: TeamOverview;
   files: TeamFiles;
   activateTeam: ActivateTeam;
+  log: ServiceLog;
 };
-
-/** Leerer Text oder nur Leerzeichen gilt als „nicht angegeben“. */
-function blankToNull(text: string | null): string | null {
-  const trimmed = text?.trim() ?? '';
-  return trimmed === '' ? null : trimmed;
-}
 
 /**
  * Anlegen, Ändern und Löschen von Teams (4.5). Jeder fachliche Vorgang hat eine eigene Methode,
@@ -75,6 +72,7 @@ export class TeamService {
   readonly #overview: TeamOverview;
   readonly #files: TeamFiles;
   readonly #activateTeam: ActivateTeam;
+  readonly #log: ServiceLog;
 
   constructor(dependencies: TeamServiceDependencies) {
     this.#repository = dependencies.repository;
@@ -82,6 +80,7 @@ export class TeamService {
     this.#overview = dependencies.overview;
     this.#files = dependencies.files;
     this.#activateTeam = dependencies.activateTeam;
+    this.#log = dependencies.log;
   }
 
   /** Ein nicht gelöschtes Team mit Trainerangabe und Kennzahlen, dazu die Revision der Read-Models. */
@@ -99,14 +98,17 @@ export class TeamService {
   }
 
   /** Ein Bild des Wappens eines nicht gelöschten Teams (6.2.2). */
-  async readCrest(teamId: TeamId, variant: ImageVariant): Promise<Result<Buffer, TeamServiceError>> {
+  async readCrest(
+    teamId: TeamId,
+    variant: ImageVariant,
+  ): Promise<Result<{ image: Buffer; revision: Revision }, TeamServiceError>> {
     const found = this.#loadSummary(teamId);
     if (found.isErr()) return err(found.error);
 
     const image = await this.#files.readCrest(teamId, variant);
     if (image.isErr()) return err(image.error);
     if (image.value === null) return err({ type: 'CrestNotFound' });
-    return ok(image.value);
+    return ok({ image: image.value, revision: found.value.revision });
   }
 
   /**
@@ -280,7 +282,7 @@ export class TeamService {
     const written = await this.#waitFor(teamId, saved.value);
 
     const fileRemoved = await this.#files.removeCoaches(teamId);
-    if (fileRemoved.isErr()) return err(fileRemoved.error);
+    if (fileRemoved.isErr()) this.#logCleanup(fileRemoved.error, teamId);
 
     return ok(written);
   }
@@ -321,7 +323,7 @@ export class TeamService {
     const written = await this.#waitFor(teamId, saved.value);
 
     const filesRemoved = await this.#files.removeCrest(teamId);
-    if (filesRemoved.isErr()) return err(filesRemoved.error);
+    if (filesRemoved.isErr()) this.#logCleanup(filesRemoved.error, teamId);
 
     return ok(written);
   }
@@ -348,7 +350,7 @@ export class TeamService {
     const written = await this.#waitFor(teamId, saved.value);
 
     const filesRemoved = await this.#files.removeTeam(teamId);
-    if (filesRemoved.isErr()) return err(filesRemoved.error);
+    if (filesRemoved.isErr()) this.#logCleanup(filesRemoved.error, teamId);
 
     return ok(written);
   }
@@ -360,6 +362,11 @@ export class TeamService {
     if (!summary || revision === undefined) return err({ type: 'TeamNotFound', teamId });
     if (summary.deletedAt !== null) return err({ type: 'TeamDeleted' });
     return ok({ summary, revision });
+  }
+
+  /** Die Änderung ist gespeichert; übrig gebliebene Dateien holt der Aufräumjob nach (5.4.3). */
+  #logCleanup(error: FileStoreError, teamId: TeamId): void {
+    this.#log.error({ error, teamId }, 'Dateien eines Teams konnten nicht gelöscht werden');
   }
 
   /** Wiederholt einen Schreibversuch einmal, wenn ein anderer Trainer dazwischen gespeichert hat. */

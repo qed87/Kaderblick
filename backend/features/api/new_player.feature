@@ -22,6 +22,10 @@ Feature: Creating a new player
       When the trainer creates a player for team 1 without a date of birth
       Then the response is an error "ValidationError" with status 400
 
+    Scenario: A date of birth in the future is rejected
+      When the trainer creates a player for team 1 with the date of birth "2999-01-01"
+      Then the response is an error "ValidationError" with status 400
+
     Scenario: A name with more than 50 characters is rejected
       When the trainer creates a player for team 1 with a last name of 51 characters
       Then the response is an error "ValidationError" with status 400

@@ -8,6 +8,7 @@ import { type ImagePair, parseImagePair } from '../src/repositories/jpeg.ts';
 import { TeamFiles } from '../src/repositories/teamFiles.ts';
 import type { Revision, TeamRepositoryError } from '../src/repositories/teamRepository.ts';
 import type { TeamId, TrainerId } from '../src/schemas/ids.ts';
+import type { ServiceLog } from '../src/services/serviceLog.ts';
 import { type ActivateTeam, TeamService, type WaitForRevision } from '../src/services/teamService.ts';
 import { FailingFileStore } from './helpers/failingFileStore.ts';
 import { InMemoryFileStore } from './helpers/inMemoryFileStore.ts';
@@ -58,8 +59,10 @@ function fixture({ interruptions = 0, store = new InMemoryFileStore(), activatio
     activated.push([trainerId, teamId]);
     return ok(undefined);
   };
-  const service = new TeamService({ repository, waitForRevision, overview: readModels, files, activateTeam });
-  return { service, repository, readModels, files, activated };
+  const logged: unknown[] = [];
+  const log: ServiceLog = { error: (details: unknown) => logged.push(details) };
+  const service = new TeamService({ repository, waitForRevision, overview: readModels, files, activateTeam, log });
+  return { service, repository, readModels, files, activated, logged };
 }
 
 type Fixture = ReturnType<typeof fixture>;
@@ -350,8 +353,8 @@ describe('TeamService: Wappen', () => {
     const written = await fx.service.uploadCrest(7, CREST);
 
     assert.deepEqual(written._unsafeUnwrap(), { revision: 1n, projectionPending: false });
-    assert.deepEqual((await fx.service.readCrest(7, 'original'))._unsafeUnwrap(), CREST.original);
-    assert.deepEqual((await fx.service.readCrest(7, 'cropped'))._unsafeUnwrap(), CREST.cropped);
+    assert.deepEqual((await fx.service.readCrest(7, 'original'))._unsafeUnwrap().image, CREST.original);
+    assert.deepEqual((await fx.service.readCrest(7, 'cropped'))._unsafeUnwrap().image, CREST.cropped);
   });
 
   it('schreibt für ein gelöschtes oder unbekanntes Team keine Bilder', async () => {
@@ -385,6 +388,15 @@ describe('TeamService: Wappen', () => {
     assert.deepEqual(written._unsafeUnwrap(), { revision: 2n, projectionPending: false });
     assert.equal(fx.readModels.teamSummary(7)?.hasCrest, false);
     assert.deepEqual((await fx.service.readCrest(7, 'cropped'))._unsafeUnwrapErr(), { type: 'CrestNotFound' });
+  });
+
+  it('meldet das entfernte Wappen als Erfolg, auch wenn die Bilder liegen bleiben', async () => {
+    const fx = fixture({ store: new FailingFileStore('remove') });
+    await seed(fx, 7);
+    (await fx.service.uploadCrest(7, CREST))._unsafeUnwrap();
+
+    assert.ok((await fx.service.removeCrest(7)).isOk());
+    assert.deepEqual(fx.logged, [{ error: { type: 'FileStoreError', operation: 'remove', code: 'EACCES' }, teamId: 7 }]);
   });
 
   it('ändert nichts, wenn das Team kein Wappen hat', async () => {

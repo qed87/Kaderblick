@@ -1,27 +1,27 @@
 import { randomUUID } from 'node:crypto';
-import { err, ok, type Result, type ResultAsync } from 'neverthrow';
+import { err, ok, type Result } from 'neverthrow';
 import type { DomainError } from '../domain/errors.ts';
 import type { ReadModels } from '../projections/readModels.ts';
-import type { SquadEntry } from '../projections/teamReadModel.ts';
 import type { AppointmentFiles } from '../repositories/appointmentFiles.ts';
 import type { PlayerFiles, PlayerFilesError } from '../repositories/playerFiles.ts';
-import { profileOrDeletedPlayer, type DisplayedProfile } from '../repositories/playerFiles.ts';
 import type { ImagePair } from '../repositories/jpeg.ts';
 import type { Revision, TeamRepository, TeamRepositoryError } from '../repositories/teamRepository.ts';
 import type { AppointmentId, PlayerId, TeamId } from '../schemas/ids.ts';
 import type { Position } from '../schemas/fieldValues.ts';
 import type { PlayerProfile } from '../schemas/playerProfile.ts';
+import type { ServiceLog } from './serviceLog.ts';
+import { readSquadPlayers, type SquadPlayerView } from './squadPlayers.ts';
 
 export type SquadWriteError = DomainError | TeamRepositoryError | PlayerFilesError;
 
-export type SquadServiceError = SquadWriteError;
+/** Zu der ID gibt es kein Profil, z. B. weil der Aufräumjob den Spieler inzwischen gelöscht hat. */
+export type PlayerNotFoundError = { type: 'PlayerNotFound'; playerId: PlayerId };
+
+export type SquadServiceError = SquadWriteError | PlayerNotFoundError;
 
 export type SquadWritten = { revision: Revision; projectionPending: boolean };
 
 export type WaitForRevision = (teamId: TeamId, revision: Revision) => Promise<boolean>;
-
-/** Kaderspieler mit aufgelöstem Profil (6.2.3). */
-export type SquadPlayerView = SquadEntry & DisplayedProfile & { hasPhoto: boolean };
 
 export type NewPlayerInput = PlayerProfile & {
   shirtNumber?: number | null;
@@ -39,6 +39,7 @@ export type SquadServiceDependencies = {
   readModels: Pick<ReadModels, 'teamSummary' | 'activeTeam' | 'revision'>;
   playerFiles: PlayerFiles;
   appointmentFiles: AppointmentFiles;
+  log: ServiceLog;
 };
 
 /**
@@ -53,6 +54,7 @@ export class SquadService {
   readonly #readModels: SquadServiceDependencies['readModels'];
   readonly #playerFiles: PlayerFiles;
   readonly #appointmentFiles: AppointmentFiles;
+  readonly #log: ServiceLog;
 
   constructor(deps: SquadServiceDependencies) {
     this.#repository = deps.repository;
@@ -60,48 +62,22 @@ export class SquadService {
     this.#readModels = deps.readModels;
     this.#playerFiles = deps.playerFiles;
     this.#appointmentFiles = deps.appointmentFiles;
+    this.#log = deps.log;
   }
 
-  /**
-   * Kader eines nicht gelöschten Teams mit Profildaten. Eine beschädigte Profildatei macht nicht den
-   * ganzen Kader unlesbar: Für sie gelten die Standardwerte (5.4.6), `unreadableProfiles` nennt sie.
-   */
-  async readSquad(
-    teamId: TeamId,
-  ): Promise<Result<{ squad: SquadPlayerView[]; unreadableProfiles: PlayerId[]; revision: Revision }, SquadServiceError>> {
+  /** Kader eines nicht gelöschten Teams mit Profildaten. */
+  async readSquad(teamId: TeamId): Promise<Result<{ squad: SquadPlayerView[]; revision: Revision }, SquadServiceError>> {
     const summary = this.#readModels.teamSummary(teamId);
     const revision = this.#readModels.revision(teamId);
     if (!summary || revision === undefined) return err({ type: 'TeamNotFound', teamId });
-    if (summary.deletedAt !== null) return err({ type: 'TeamDeleted' });
-
     const team = this.#readModels.activeTeam(teamId);
-    if (!team) return err({ type: 'TeamNotFound', teamId });
-    const entries = team.squad();
-    const squad: SquadPlayerView[] = [];
-    const unreadableProfiles: PlayerId[] = [];
+    if (!team) return err({ type: 'TeamDeleted' });
 
-    for (const entry of entries) {
-      const profileResult = await this.#playerFiles.readProfile(entry.playerId);
-      if (profileResult.isErr()) {
-        if (profileResult.error.type !== 'InvalidProfile') return err(profileResult.error);
-        unreadableProfiles.push(entry.playerId);
-      }
-      const profile = profileOrDeletedPlayer(profileResult.unwrapOr(null));
-
-      const hasPhotoResult = await this.#playerFiles.hasPhoto(entry.playerId);
-      if (hasPhotoResult.isErr()) return err(hasPhotoResult.error);
-
-      squad.push({
-        ...entry,
-        ...profile,
-        hasPhoto: hasPhotoResult.value,
-      });
-    }
-
-    return ok({ squad, unreadableProfiles, revision });
+    const squad = await readSquadPlayers(team.squad(), this.#playerFiles, this.#log);
+    return squad.map((players) => ({ squad: players, revision }));
   }
 
-  /** Bestehenden Spieler dem Kader hinzufügen. */
+  /** Bestehenden Spieler dem Kader hinzufügen; ohne Profil ist der Spieler unbekannt (4.2.1). */
   async addExistingPlayer(
     teamId: TeamId,
     playerId: PlayerId,
@@ -120,6 +96,10 @@ export class SquadService {
       });
       if (added.isErr()) return err(added.error);
 
+      const profile = await this.#playerFiles.readProfile(playerId);
+      if (profile.isErr() && profile.error.type !== 'InvalidProfile') return err(profile.error);
+      if (profile.isOk() && profile.value === null) return err({ type: 'PlayerNotFound', playerId });
+
       return this.#repository.save(teamId, team, revision);
     });
     if (saved.isErr()) return err(saved.error);
@@ -136,7 +116,7 @@ export class SquadService {
     input: NewPlayerInput,
     photo?: ImagePair,
   ): Promise<Result<{ playerId: PlayerId; written: SquadWritten }, SquadServiceError>> {
-    const playerId = randomUUID() as PlayerId;
+    const playerId = randomUUID();
     const profile: PlayerProfile = {
       firstName: input.firstName.trim(),
       lastName: input.lastName.trim(),
@@ -220,7 +200,10 @@ export class SquadService {
     const written = await this.#waitFor(teamId, saved.value);
 
     const commentsRemoved = await this.#appointmentFiles.removePlayerComments(teamId, playerId, appointmentIds);
-    if (commentsRemoved.isErr()) return err(commentsRemoved.error);
+    if (commentsRemoved.isErr()) {
+      // Der Spieler ist entfernt; übrig gebliebene Dateien holt der Aufräumjob nach (5.4.3).
+      this.#log.error({ error: commentsRemoved.error, teamId, playerId }, 'Kommentare konnten nicht gelöscht werden');
+    }
 
     return ok(written);
   }

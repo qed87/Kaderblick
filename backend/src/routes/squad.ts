@@ -3,12 +3,12 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { Result } from 'neverthrow';
 import { z } from 'zod';
 import { problemDetailsSchema } from '../plugins/errorHandler.ts';
-import type { Projection } from '../projections/projection.ts';
-import { type ImagePair, type ImageVariant, MAX_IMAGE_BYTES, parseImagePair } from '../repositories/jpeg.ts';
-import { positionSchema, strongFootSchema } from '../schemas/fieldValues.ts';
+import { type ImagePair, MAX_IMAGE_BYTES, parseImagePair } from '../repositories/jpeg.ts';
+import { positionSchema } from '../schemas/fieldValues.ts';
 import { playerIdSchema, teamIdSchema } from '../schemas/ids.ts';
 import { playerProfileSchema } from '../schemas/playerProfile.ts';
-import type { SquadFieldChange, SquadService, SquadServiceError, SquadWritten } from '../services/squadService.ts';
+import { squadPlayerSchema } from '../schemas/squadPlayer.ts';
+import type { SquadService } from '../services/squadService.ts';
 import { replyNotModified, revisionTag, sendTeamError, setWritten } from './teamResponses.ts';
 
 const teamParamsSchema = z.object({ teamId: z.coerce.number().pipe(teamIdSchema) });
@@ -23,6 +23,10 @@ const addPlayerBodySchema = z.strictObject({
 /** Dieselben Regeln wie für `profile.json`: Was hier angenommen wird, lässt sich auch wieder lesen. */
 const newPlayerDataSchema = z.strictObject({
   ...playerProfileSchema.shape,
+  birthDate: playerProfileSchema.shape.birthDate.refine(
+    (birthDate) => birthDate <= new Date().toISOString().slice(0, 10),
+    'Das Geburtsdatum liegt in der Zukunft',
+  ),
   shirtNumber: z.number().int().min(1).max(99).nullable().optional(),
   position: positionSchema.nullable().optional(),
 });
@@ -58,22 +62,7 @@ const createPlayerBodySchema = z
     path: ['photoCropped'],
   });
 
-const squadPlayerSchema = z.object({
-  playerId: playerIdSchema,
-  shirtNumber: z.number().int().nullable(),
-  position: positionSchema.nullable(),
-  active: z.boolean(),
-  firstName: z.string(),
-  lastName: z.string(),
-  birthDate: z.string().nullable(),
-  strongFoot: strongFootSchema.nullable(),
-  hasPhoto: z.boolean(),
-});
-
-export type SquadRoutesOptions = {
-  squad: SquadService;
-  projection: Pick<Projection, 'position'>;
-};
+export type SquadRoutesOptions = { squad: SquadService };
 
 const errors = {
   400: problemDetailsSchema,
@@ -102,8 +91,6 @@ const squadRoutes: FastifyPluginAsyncZod<SquadRoutesOptions> = async (fastify, o
     async (request, reply) => {
       const read = await opts.squad.readSquad(request.params.teamId);
       if (read.isErr()) return sendTeamError(request, reply, read.error);
-      const { unreadableProfiles } = read.value;
-      if (unreadableProfiles.length > 0) request.log.error({ playerIds: unreadableProfiles }, 'Profildateien sind nicht lesbar');
       if (replyNotModified(request, reply, revisionTag(read.value.revision))) return reply;
       return read.value.squad;
     },
@@ -127,7 +114,7 @@ const squadRoutes: FastifyPluginAsyncZod<SquadRoutesOptions> = async (fastify, o
       if (added.isErr()) return sendTeamError(request, reply, added.error);
 
       setWritten(reply, added.value);
-      void reply.code(201);
+      void reply.code(201).header('location', `${fastify.prefix}/teams/${teamId}/squad/${playerId}`);
       return { playerId };
     },
   );
@@ -159,9 +146,10 @@ const squadRoutes: FastifyPluginAsyncZod<SquadRoutesOptions> = async (fastify, o
       const created = await opts.squad.createAndAddPlayer(teamId, data, photo);
       if (created.isErr()) return sendTeamError(request, reply, created.error);
 
-      setWritten(reply, created.value.written);
-      void reply.code(201);
-      return { playerId: created.value.playerId };
+      const { playerId, written } = created.value;
+      setWritten(reply, written);
+      void reply.code(201).header('location', `${fastify.prefix}/teams/${teamId}/squad/${playerId}`);
+      return { playerId };
     },
   );
 
@@ -177,7 +165,7 @@ const squadRoutes: FastifyPluginAsyncZod<SquadRoutesOptions> = async (fastify, o
     },
     async (request, reply) => {
       const { teamId, playerId } = request.params;
-      const written = await opts.squad.changeSquadField(teamId, playerId, request.body as SquadFieldChange);
+      const written = await opts.squad.changeSquadField(teamId, playerId, request.body);
       if (written.isErr()) return sendTeamError(request, reply, written.error);
 
       const read = await opts.squad.readSquad(teamId);
@@ -202,6 +190,7 @@ const squadRoutes: FastifyPluginAsyncZod<SquadRoutesOptions> = async (fastify, o
     async (request, reply) => {
       const removed = await opts.squad.removeFromSquad(request.params.teamId, request.params.playerId);
       if (removed.isErr()) return sendTeamError(request, reply, removed.error);
+      setWritten(reply, removed.value);
       return reply.code(204).send(null);
     },
   );

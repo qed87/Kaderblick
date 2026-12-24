@@ -960,7 +960,7 @@ Methoden, die ein bestehendes Feld ändern, nehmen zusätzlich `previous`, den z
 | `CardAlreadyShown` / `CardNotShown` | Karte wurde bereits gezeigt bzw. nicht gezeigt. | `422` |
 | `EditConflict` | Ein anderer Trainer hat das Feld geändert, seit der Trainer es zuletzt gesehen hat (`previous`); enthält das Feld und `currentValue`. | `409` |
 
-Dazu kommen die Fehler aus Repository und Service: `TeamNotFound` (`404`), `ConcurrencyConflict` (`409`), `EditConflict` (`409`, bei Feldern aus Dateien), `DuplicateTeam` (`409`) und `LastTeam` (`422`).
+Dazu kommen die Fehler aus Repository und Service: `TeamNotFound` (`404`), `PlayerNotFound` (`404`, beim Hinzufügen eines Spielers ohne Profil), `ConcurrencyConflict` (`409`), `EditConflict` (`409`, bei Feldern aus Dateien), `DuplicateTeam` (`409`) und `LastTeam` (`422`).
 
 ### 5.4 Personenbezogene Daten (DSGVO)
 
@@ -1118,6 +1118,7 @@ Je Team und Termin:
 | Spieltag: `matchday`, `opponent`, `venue`, `competition` | Spieltag-Nummer, Gegner, Ort, Wettbewerb |
 | Spieltag: `goalsFor`, `goalsAgainst`, `outcome` | Ergebnis und daraus abgeleitet Sieg, Unentschieden oder Niederlage |
 | Training: `duration`, `topic`, `focus` | Dauer, Thema, Schwerpunkte |
+| Training: `participantCount` | Anzahl Anwesend und Verspätet, für die Teilnahme in der Liste ([4.3.2](#432-trainings)) |
 | `ratedCount` | Anzahl Spieler mit erfasster Bewertung (Erfassungsstand) |
 | `hasNotes` | Notiz vorhanden |
 
@@ -1670,4 +1671,8 @@ Die Jobs laufen im Backend-Prozess. Zeitpunkte liegen außerhalb der Backup-Zeit
 
 ## 9. Offene Punkte
 
-Keine. Neue offene Punkte, die bei der Umsetzung entstehen, werden hier gesammelt.
+Offene Punkte, die bei der Umsetzung entstehen, werden hier gesammelt.
+
+- **Beschädigte Profildatei:** Geregelt ist nur die fehlende Datei ([5.4.6](#546-lesen-bei-fehlenden-daten)). Bisher gelten für eine unlesbare `profile.json` dieselben Standardwerte; protokolliert wird die `playerId`.
+- **Eigenschaft zurücknehmen:** Für Noten gibt es `withdraw…`-Methoden, für Sterne nicht. Die API lehnt `value: null` bei `attributes.*` deshalb mit `400` ab.
+- **Geburtsdatum beim Import:** In [4.2.1](#421-spieler-hinzufügen) ist es Pflicht, nach [8.3.2](#832-zuordnung-der-felder) darf es leer bleiben. Das Profil verlangt derzeit ein Datum.

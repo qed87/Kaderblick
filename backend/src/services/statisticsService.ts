@@ -1,59 +1,56 @@
 import { err, ok, type Result } from 'neverthrow';
 import type { DomainError } from '../domain/errors.ts';
-import type { PlayerFiles } from '../repositories/playerFiles.ts';
-import { calculateStatistics, type Statistics, type StatisticsFilter } from '../domain/statistics.ts';
+import { calculateStatistics, type StatisticsFilter } from '../domain/statistics.ts';
 import type { ReadModels } from '../projections/readModels.ts';
+import type { PlayerFiles, PlayerFilesError } from '../repositories/playerFiles.ts';
 import type { Revision, TeamRepositoryError } from '../repositories/teamRepository.ts';
 import type { TeamId } from '../schemas/ids.ts';
+import type { StatisticsResponse } from '../schemas/statistics.ts';
+import type { ServiceLog } from './serviceLog.ts';
+import { readSquadPlayers } from './squadPlayers.ts';
 
-export type StatisticsServiceError = DomainError | TeamRepositoryError;
+export type StatisticsServiceError = DomainError | TeamRepositoryError | PlayerFilesError;
 
 export type StatisticsServiceDependencies = {
   readModels: Pick<ReadModels, 'teamSummary' | 'activeTeam' | 'revision'>;
   playerFiles: PlayerFiles;
+  log: ServiceLog;
 };
 
+/** Auswertung eines Teams (4.4): berechnet aus den Read-Models, ergänzt um die Profildaten. */
 export class StatisticsService {
-  readonly #readModels: StatisticsServiceDependencies['readModels'];
-
-  readonly #playerFiles: PlayerFiles;
+  readonly #deps: StatisticsServiceDependencies;
 
   constructor(deps: StatisticsServiceDependencies) {
-    this.#readModels = deps.readModels;
-    this.#playerFiles = deps.playerFiles;
+    this.#deps = deps;
   }
 
   async getStatistics(
     teamId: TeamId,
     filter: StatisticsFilter,
-  ): Promise<Result<{ statistics: Statistics; revision: Revision }, StatisticsServiceError>> {
-    const summary = this.#readModels.teamSummary(teamId);
-    const revision = this.#readModels.revision(teamId);
+  ): Promise<Result<{ statistics: StatisticsResponse; revision: Revision }, StatisticsServiceError>> {
+    const { readModels, playerFiles, log } = this.#deps;
+    const summary = readModels.teamSummary(teamId);
+    const revision = readModels.revision(teamId);
     if (!summary || revision === undefined) return err({ type: 'TeamNotFound', teamId });
-    if (summary.deletedAt !== null) return err({ type: 'TeamDeleted' });
+    const team = readModels.activeTeam(teamId);
+    if (!team) return err({ type: 'TeamDeleted' });
 
-    const team = this.#readModels.activeTeam(teamId);
-    if (!team) return err({ type: 'TeamNotFound', teamId });
+    const squad = await readSquadPlayers(team.squad(), playerFiles, log);
+    if (squad.isErr()) return err(squad.error);
 
-    const appointments = team.appointments();
-    const details = new Map(
-      appointments.map((a) => [a.appointmentId, team.appointmentDetail(a.appointmentId)!]),
-    );
-
-    const statistics = calculateStatistics(appointments, details, team.squad(), filter);
-
-    // Namen aus den Profilen ergänzen
-    for (const player of statistics.players) {
-      const profile = await this.#playerFiles.readProfile(player.playerId);
-      if (profile.isOk() && profile.value) {
-        (player as any).firstName = profile.value.firstName;
-        (player as any).lastName = profile.value.lastName;
-      } else {
-        (player as any).firstName = '';
-        (player as any).lastName = 'Gelöschter Spieler';
-      }
-    }
-
-    return ok({ statistics, revision });
+    const playerIds = squad.value.map((player) => player.playerId);
+    const { players, ...balances } = calculateStatistics(team.appointmentDetails(), playerIds, filter);
+    const byId = new Map(players.map((player) => [player.playerId, player]));
+    return ok({
+      statistics: {
+        ...balances,
+        players: squad.value.flatMap((player) => {
+          const values = byId.get(player.playerId);
+          return values ? [{ ...player, ...values }] : [];
+        }),
+      },
+      revision,
+    });
   }
 }

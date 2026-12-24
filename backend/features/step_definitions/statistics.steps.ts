@@ -9,40 +9,25 @@ When('the trainer requests the statistics of team {int}', async function (this: 
 });
 
 When(
-  'the trainer requests the statistics of team {int} from {string} to {string}',
-  async function (this: KaderblickWorld, teamId: number, from: string, to: string) {
-    await this.request('GET', `${STATISTICS(teamId)}?from=${from}&to=${to}`);
+  /^the trainer requests the statistics of team (\d+) from (\S+) to (\S+)$/,
+  async function (this: KaderblickWorld, teamId: string, from: string, to: string) {
+    await this.request('GET', `${STATISTICS(Number(teamId))}?from=${from}&to=${to}`);
   },
 );
+
+type TeamBalance = Record<string, unknown> & { matches: number };
 
 Then('the team balance is:', function (this: KaderblickWorld, table: DataTable) {
   const [row] = table.hashes();
   assert.ok(row);
-  const expected = {
-    matches: Number(row.matches),
-    wins: Number(row.wins),
-    draws: Number(row.draws),
-    losses: Number(row.losses),
-    goalsFor: Number(row.goalsFor),
-    goalsAgainst: Number(row.goalsAgainst),
-    goalDifference: Number(row.goalDifference),
-  };
-  const actual = (this.response.json() as { teamBalance: Record<string, unknown> }).teamBalance;
+  const { teamBalance } = this.response.json<{ teamBalance: TeamBalance }>();
+  const columns = Object.keys(row);
   assert.deepEqual(
-    {
-      matches: actual.matches,
-      wins: actual.wins,
-      draws: actual.draws,
-      losses: actual.losses,
-      goalsFor: actual.goalsFor,
-      goalsAgainst: actual.goalsAgainst,
-      goalDifference: actual.goalDifference,
-    },
-    expected,
+    Object.fromEntries(columns.map((column) => [column, teamBalance[column]])),
+    Object.fromEntries(columns.map((column) => [column, Number(row[column])])),
   );
 });
 
 Then('the team balance matches is {int}', function (this: KaderblickWorld, matches: number) {
-  const actual = (this.response.json() as { teamBalance: { matches: number } }).teamBalance.matches;
-  assert.equal(actual, matches);
+  assert.equal(this.response.json<{ teamBalance: TeamBalance }>().teamBalance.matches, matches);
 });

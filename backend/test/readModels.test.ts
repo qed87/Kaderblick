@@ -297,6 +297,7 @@ describe('Termine', () => {
       duration: 75,
       topic: null,
       focus: ['fitness', 'shooting'],
+      participantCount: 0,
       ratedCount: 1,
       hasNotes: false,
     });

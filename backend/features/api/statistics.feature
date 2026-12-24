@@ -23,8 +23,8 @@ Feature: Team statistics
       When the trainer requests the statistics of team 1
       Then the response status is 200
       And the team balance is:
-        | matches | wins | draws | losses | goalsFor | goalsAgainst | goalDifference |
-        | 3       | 1    | 1     | 0      | 4        | 2            | 2              |
+        | matches | wins | draws | losses | withoutResult | goalsFor | goalsAgainst | goalDifference |
+        | 3       | 1    | 1     | 0      | 1             | 4        | 2            | 2              |
 
   Rule: Period filter
 

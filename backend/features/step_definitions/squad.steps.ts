@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 import { type DataTable, Given, Then, When } from '@cucumber/cucumber';
 import type { Result } from 'neverthrow';
 import type { DomainError } from '../../src/domain/errors.ts';
-import { Team } from '../../src/domain/team.ts';
+import type { Team } from '../../src/domain/team.ts';
 import { PlayerFiles } from '../../src/repositories/playerFiles.ts';
-import type { PlayerId, TeamId } from '../../src/schemas/ids.ts';
+import { positionSchema, strongFootSchema } from '../../src/schemas/fieldValues.ts';
+import type { TeamId } from '../../src/schemas/ids.ts';
 import type { PlayerProfile } from '../../src/schemas/playerProfile.ts';
 import type { KaderblickWorld } from '../support/world.ts';
 
@@ -31,12 +31,12 @@ Given(
   'team {int} has the players:',
   async function (this: KaderblickWorld, teamId: number, table: DataTable) {
     for (const row of table.hashes()) {
-      const playerId = row.playerId as PlayerId;
+      const { playerId = '' } = row;
       await changeTeam(this, teamId, (team) =>
         team.addPlayer({
           playerId,
           shirtNumber: row.shirtNumber ? Number(row.shirtNumber) : null,
-          position: (row.position as any) || null,
+          position: row.position ? positionSchema.parse(row.position) : null,
         }),
       );
       if (row.active === 'false') {
@@ -47,7 +47,7 @@ Given(
           firstName: row.firstName ?? '',
           lastName: row.lastName ?? '',
           birthDate: row.birthDate ?? '',
-          strongFoot: (row.strongFoot as any) || null,
+          strongFoot: row.strongFoot ? strongFootSchema.parse(row.strongFoot) : null,
         };
         (await playerFiles(this).writeProfile(playerId, profile))._unsafeUnwrap();
       }
@@ -58,14 +58,14 @@ Given(
 Given(
   'team {int} has the player {string} without a profile',
   async function (this: KaderblickWorld, teamId: number, playerId: string) {
-    await changeTeam(this, teamId, (team) => team.addPlayer({ playerId: playerId as PlayerId }));
+    await changeTeam(this, teamId, (team) => team.addPlayer({ playerId }));
   },
 );
 
 Given(
   'team {int} has the player {string}',
   async function (this: KaderblickWorld, teamId: number, playerId: string) {
-    await changeTeam(this, teamId, (team) => team.addPlayer({ playerId: playerId as PlayerId }));
+    await changeTeam(this, teamId, (team) => team.addPlayer({ playerId }));
   },
 );
 
@@ -78,9 +78,9 @@ Given(
       firstName: row.firstName ?? '',
       lastName: row.lastName ?? '',
       birthDate: row.birthDate ?? '',
-      strongFoot: (row.strongFoot as any) || null,
+      strongFoot: row.strongFoot ? strongFootSchema.parse(row.strongFoot) : null,
     };
-    (await playerFiles(this).writeProfile(playerId as PlayerId, profile))._unsafeUnwrap();
+    (await playerFiles(this).writeProfile(playerId, profile))._unsafeUnwrap();
   },
 );
 
@@ -136,7 +136,7 @@ Then('the squad is:', function (this: KaderblickWorld, table: DataTable) {
   );
   const expected = rows.map((row) =>
     Object.fromEntries(
-      Object.entries(row).map(([column, cell]) => {
+      Object.entries(row).map(([column, cell]): [string, unknown] => {
         if (cell === '') return [column, null];
         if (column === 'shirtNumber') return [column, Number(cell)];
         if (column === 'active' || column === 'hasPhoto') return [column, cell === 'true'];
@@ -177,3 +177,7 @@ Then(
     assert.equal(player.position, position);
   },
 );
+
+Then('the location is {string}', function (this: KaderblickWorld, location: string) {
+  assert.equal(this.response.headers.location, location);
+});
