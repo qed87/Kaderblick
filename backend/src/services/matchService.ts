@@ -344,6 +344,21 @@ export class MatchService {
     return ok(await this.#waitFor(teamId, saved.value));
   }
 
+  async resetRating(teamId: TeamId, matchId: AppointmentId, playerId: PlayerId): Promise<Result<MatchWritten, MatchServiceError>> {
+    const saved = await this.#retryOnConflict(async () => {
+      const loaded = await this.#repository.load(teamId);
+      if (loaded.isErr()) return err(loaded.error);
+      const { team, revision } = loaded.value;
+
+      const reset = team.resetRating(matchId, playerId);
+      if (reset.isErr()) return err(reset.error);
+
+      return this.#repository.save(teamId, team, revision);
+    });
+    if (saved.isErr()) return err(saved.error);
+    return ok(await this.#waitFor(teamId, saved.value));
+  }
+
   async #retryOnConflict(attempt: () => Promise<Result<Revision, MatchServiceError>>): Promise<Result<Revision, MatchServiceError>> {
     const first = await attempt();
     if (first.isErr() && first.error.type === 'ConcurrencyConflict') return attempt();

@@ -162,6 +162,22 @@ const trainingRoutes: FastifyPluginAsyncZod<TrainingRoutesOptions> = async (fast
     },
   );
 
+  fastify.delete(
+    '/teams/:teamId/trainings/:trainingId/ratings/:playerId',
+    {
+      schema: {
+        summary: 'Bewertung zurücksetzen, Kommentar bleibt',
+        params: trainingParamsSchema.extend({ playerId: z.string().uuid() }),
+        response: { 204: z.null(), ...errors },
+      },
+    },
+    async (request, reply) => {
+      const deleted = await opts.trainings.resetRating(request.params.teamId, request.params.trainingId, request.params.playerId);
+      if (deleted.isErr()) return sendTeamError(request, reply, deleted.error);
+      return reply.code(204).send(null);
+    },
+  );
+
   fastify.patch(
     '/teams/:teamId/trainings/:trainingId/ratings/:playerId',
     {
@@ -193,7 +209,7 @@ const trainingRoutes: FastifyPluginAsyncZod<TrainingRoutesOptions> = async (fast
   );
 
   fastify.post(
-    '/teams/:teamId/trainings/:trainingId/all-present',
+    '/teams/:teamId/trainings/:trainingId/mark-all-present',
     {
       schema: {
         summary: 'Alle aktiven Kaderspieler auf Anwesend setzen, für die noch nichts erfasst ist',
