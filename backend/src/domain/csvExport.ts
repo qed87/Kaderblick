@@ -23,6 +23,11 @@ function formatDate(iso: string): string {
   return `${day}.${month}.${year}`;
 }
 
+/** Schlüssel eines Kommentars: Eine Bewertung ist durch Termin und Spieler bestimmt (5.1). */
+export function commentKey(appointmentId: string, playerId: string): string {
+  return `${appointmentId}/${playerId}`;
+}
+
 /**
  * Erzeugt den CSV-Export nach 4.5.3 (Schritt 14).
  * Eine Zeile je Termin und Spieler mit erfasstem Einsatz/Anwesenheit.
@@ -32,6 +37,7 @@ export function buildRatingsCsv(
   details: Map<string, { ratings: (MatchRatingView | TrainingRatingView)[] }>,
   squad: SquadEntry[],
   profiles: Map<string, { firstName: string; lastName: string }>,
+  /** Kommentare unter ihrem `commentKey`. */
   comments: Map<string, string>,
   types: ('match' | 'training')[] = ['match', 'training'],
   from?: string,
@@ -84,7 +90,7 @@ export function buildRatingsCsv(
         'cards' in rating ? (rating.cards?.filter(c => c === 'yellow').length || '') : '',
         'cards' in rating ? (rating.cards?.filter(c => c === 'yellowRed').length || '') : '',
         'cards' in rating ? (rating.cards?.filter(c => c === 'red').length || '') : '',
-        rating.hasComment ? (comments.get(rating.playerId) ?? '') : '',
+        rating.hasComment ? (comments.get(commentKey(appointment.appointmentId, rating.playerId)) ?? '') : '',
       ];
 
       lines.push(row.map(escapeCsv).join(';'));

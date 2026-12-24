@@ -41,6 +41,23 @@ Feature: Team statistics
       Then the response status is 200
       And the team balance matches is 1
 
+  Rule: Participation in trainings
+
+    Scenario: Missed trainings lower the participation of a player
+      Given the teams:
+        | teamId | name | season  |
+        | 1      | U19  | 2026_27 |
+      And team 1 has the squad "Anna"
+      And team 1 has the training "One" on 2026-09-01
+      And team 1 has the training "Two" on 2026-09-02
+      And team 1 has the training "Three" on 2026-09-03
+      And "max.muster@example.org" is logged in
+      And the trainer has recorded the attendance of "Anna" in the training "One" as "present"
+      And the trainer has recorded the attendance of "Anna" in the training "Two" as "excused"
+      And the trainer has recorded the attendance of "Anna" in the training "Three" as "unexcused"
+      When the trainer requests the statistics of team 1
+      Then the participation of "Anna" is 33 percent
+
   Rule: Unknown teams
 
     Scenario: An unknown team has no statistics

@@ -1,12 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { err, ok, type Result } from 'neverthrow';
 import type { DomainError } from '../domain/errors.ts';
-import { Team } from '../domain/team.ts';
 import type { ReadModels } from '../projections/readModels.ts';
-import type { TrainingRatingView, TrainingSummary } from '../projections/teamReadModel.ts';
+import { isTrainingDetail, type TrainingRatingView, type TrainingSummary } from '../projections/teamReadModel.ts';
 import type { AppointmentFiles } from '../repositories/appointmentFiles.ts';
 import type { FileStoreError } from '../repositories/fileStore.ts';
-import type { Revision, TeamRepository, TeamRepositoryError } from '../repositories/teamRepository.ts';
+import type { LoadedTeam, Revision, TeamRepository, TeamRepositoryError } from '../repositories/teamRepository.ts';
 import type { AppointmentId, PlayerId, TeamId } from '../schemas/ids.ts';
 import type { Attendance, Focus } from '../schemas/fieldValues.ts';
 
@@ -90,7 +89,7 @@ export class TrainingService {
     if (!team) return err({ type: 'TeamNotFound', teamId });
 
     const detail = team.appointmentDetail(trainingId);
-    if (!detail || detail.appointment.type !== 'training') return err({ type: 'AppointmentNotFound', appointmentId: trainingId });
+    if (!detail || !isTrainingDetail(detail)) return err({ type: 'AppointmentNotFound', appointmentId: trainingId });
 
     return ok({ training: detail.appointment, revision });
   }
@@ -126,7 +125,7 @@ export class TrainingService {
     change: TrainingFieldChange,
   ): Promise<Result<TrainingWritten, TrainingServiceError>> {
     const saved = await this.#retryOnConflict(async () => {
-      const loaded = await this.#repository.load(teamId);
+      const loaded = await this.#loadWithTraining(teamId, trainingId);
       if (loaded.isErr()) return err(loaded.error);
       const { team, revision } = loaded.value;
 
@@ -155,7 +154,7 @@ export class TrainingService {
 
   async deleteTraining(teamId: TeamId, trainingId: AppointmentId): Promise<Result<TrainingWritten, TrainingServiceError>> {
     const saved = await this.#retryOnConflict(async () => {
-      const loaded = await this.#repository.load(teamId);
+      const loaded = await this.#loadWithTraining(teamId, trainingId);
       if (loaded.isErr()) return err(loaded.error);
       const { team, revision } = loaded.value;
 
@@ -186,7 +185,7 @@ export class TrainingService {
     if (!team) return err({ type: 'TeamNotFound', teamId });
 
     const detail = team.appointmentDetail(trainingId);
-    if (!detail || detail.appointment.type !== 'training') return err({ type: 'AppointmentNotFound', appointmentId: trainingId });
+    if (!detail || !isTrainingDetail(detail)) return err({ type: 'AppointmentNotFound', appointmentId: trainingId });
 
     return ok({ training: detail.appointment, ratings: detail.ratings, revision });
   }
@@ -198,7 +197,7 @@ export class TrainingService {
     change: TrainingRatingFieldChange,
   ): Promise<Result<TrainingWritten, TrainingServiceError>> {
     const saved = await this.#retryOnConflict(async () => {
-      const loaded = await this.#repository.load(teamId);
+      const loaded = await this.#loadWithTraining(teamId, trainingId);
       if (loaded.isErr()) return err(loaded.error);
       const { team, revision } = loaded.value;
 
@@ -228,24 +227,27 @@ export class TrainingService {
     return ok(await this.#waitFor(teamId, saved.value));
   }
 
-  async markAllPresent(teamId: TeamId, trainingId: AppointmentId): Promise<Result<TrainingWritten, TrainingServiceError>> {
+  async markAllPresent(teamId: TeamId, trainingId: AppointmentId): Promise<Result<{ marked: number; written: TrainingWritten }, TrainingServiceError>> {
+    let marked = 0;
     const saved = await this.#retryOnConflict(async () => {
       const loaded = await this.#repository.load(teamId);
       if (loaded.isErr()) return err(loaded.error);
       const { team, revision } = loaded.value;
 
-      const marked = team.markAllPresent(trainingId);
-      if (marked.isErr()) return err(marked.error);
+      const result = team.markAllPresent(trainingId);
+      if (result.isErr()) return err(result.error);
+      // Je neu erfasstem Spieler entsteht genau ein Event.
+      marked = team.pendingEvents.length;
 
       return this.#repository.save(teamId, team, revision);
     });
     if (saved.isErr()) return err(saved.error);
-    return ok(await this.#waitFor(teamId, saved.value));
+    return ok({ marked, written: await this.#waitFor(teamId, saved.value) });
   }
 
   async writeNotes(teamId: TeamId, trainingId: AppointmentId, notes: string): Promise<Result<TrainingWritten, TrainingServiceError>> {
     const saved = await this.#retryOnConflict(async () => {
-      const loaded = await this.#repository.load(teamId);
+      const loaded = await this.#loadWithTraining(teamId, trainingId);
       if (loaded.isErr()) return err(loaded.error);
       const { team, revision } = loaded.value;
 
@@ -268,7 +270,7 @@ export class TrainingService {
     comment: string,
   ): Promise<Result<TrainingWritten, TrainingServiceError>> {
     const saved = await this.#retryOnConflict(async () => {
-      const loaded = await this.#repository.load(teamId);
+      const loaded = await this.#loadWithTraining(teamId, trainingId);
       if (loaded.isErr()) return err(loaded.error);
       const { team, revision } = loaded.value;
 
@@ -286,7 +288,7 @@ export class TrainingService {
 
   async resetRating(teamId: TeamId, trainingId: AppointmentId, playerId: PlayerId): Promise<Result<TrainingWritten, TrainingServiceError>> {
     const saved = await this.#retryOnConflict(async () => {
-      const loaded = await this.#repository.load(teamId);
+      const loaded = await this.#loadWithTraining(teamId, trainingId);
       if (loaded.isErr()) return err(loaded.error);
       const { team, revision } = loaded.value;
 
@@ -297,6 +299,18 @@ export class TrainingService {
     });
     if (saved.isErr()) return err(saved.error);
     return ok(await this.#waitFor(teamId, saved.value));
+  }
+
+  /**
+   * Lädt das Team für eine Änderung an diesem Training. Die gemeinsamen Methoden des Teams (5.3.3, 5.3.6)
+   * gelten für beide Termin-Arten; hier wird die ID der anderen Art wie eine unbekannte abgelehnt.
+   */
+  async #loadWithTraining(teamId: TeamId, trainingId: AppointmentId): Promise<Result<LoadedTeam, TrainingServiceError>> {
+    const loaded = await this.#repository.load(teamId);
+    if (loaded.isErr()) return err(loaded.error);
+    const found = loaded.value.team.ensureTraining(trainingId);
+    if (found.isErr()) return err(found.error);
+    return ok(loaded.value);
   }
 
   async #retryOnConflict(attempt: () => Promise<Result<Revision, TrainingServiceError>>): Promise<Result<Revision, TrainingServiceError>> {

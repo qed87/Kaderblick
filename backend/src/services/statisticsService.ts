@@ -3,10 +3,10 @@ import type { DomainError } from '../domain/errors.ts';
 import type { PlayerFiles } from '../repositories/playerFiles.ts';
 import { calculateStatistics, type Statistics, type StatisticsFilter } from '../domain/statistics.ts';
 import type { ReadModels } from '../projections/readModels.ts';
-import type { Revision } from '../repositories/teamRepository.ts';
+import type { Revision, TeamRepositoryError } from '../repositories/teamRepository.ts';
 import type { TeamId } from '../schemas/ids.ts';
 
-export type StatisticsServiceError = DomainError;
+export type StatisticsServiceError = DomainError | TeamRepositoryError;
 
 export type StatisticsServiceDependencies = {
   readModels: Pick<ReadModels, 'teamSummary' | 'activeTeam' | 'revision'>;

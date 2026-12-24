@@ -1,12 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { err, ok, type Result } from 'neverthrow';
 import type { DomainError } from '../domain/errors.ts';
-import { Team } from '../domain/team.ts';
 import type { ReadModels } from '../projections/readModels.ts';
-import type { MatchRatingView, MatchSummary } from '../projections/teamReadModel.ts';
+import { isMatchDetail, type MatchRatingView, type MatchSummary } from '../projections/teamReadModel.ts';
 import type { AppointmentFiles } from '../repositories/appointmentFiles.ts';
 import type { FileStoreError } from '../repositories/fileStore.ts';
-import type { Revision, TeamRepository, TeamRepositoryError } from '../repositories/teamRepository.ts';
+import type { LoadedTeam, Revision, TeamRepository, TeamRepositoryError } from '../repositories/teamRepository.ts';
 import type { AppointmentId, PlayerId, TeamId } from '../schemas/ids.ts';
 import type { Attribute, Card, Competition, Participation, Venue } from '../schemas/fieldValues.ts';
 
@@ -37,11 +36,11 @@ export type MatchFieldChange =
 export type MatchRatingFieldChange =
   | { field: 'participation'; value: Participation; previous: Participation | null }
   | { field: 'grade'; value: number | null; previous: number | null }
-  | { field: 'fairness'; value: number | null; previous: number | null };
+  | { field: 'fairness'; value: number | null; previous: number | null }
   | { field: 'goals'; value: number; previous: number }
   | { field: 'assists'; value: number; previous: number }
   | { field: 'saves'; value: number; previous: number }
-  | { field: 'card'; value: Card | null; previous: Card | null };
+  | { field: 'card'; value: Card | null; previous: Card | null }
   | { field: 'attribute'; attribute: Attribute; value: number | null; previous: number | null };
 
 export type MatchServiceDependencies = {
@@ -98,7 +97,7 @@ export class MatchService {
     if (!team) return err({ type: 'TeamNotFound', teamId });
 
     const detail = team.appointmentDetail(matchId);
-    if (!detail || detail.appointment.type !== 'match') return err({ type: 'AppointmentNotFound', appointmentId: matchId });
+    if (!detail || !isMatchDetail(detail)) return err({ type: 'AppointmentNotFound', appointmentId: matchId });
 
     return ok({ match: detail.appointment, revision });
   }
@@ -136,7 +135,7 @@ export class MatchService {
     change: MatchFieldChange,
   ): Promise<Result<MatchWritten, MatchServiceError>> {
     const saved = await this.#retryOnConflict(async () => {
-      const loaded = await this.#repository.load(teamId);
+      const loaded = await this.#loadWithMatch(teamId, matchId);
       if (loaded.isErr()) return err(loaded.error);
       const { team, revision } = loaded.value;
 
@@ -188,7 +187,7 @@ export class MatchService {
   /** Spieltag löschen und zugehörige Dateien (Notizen, Kommentare) aufräumen. */
   async deleteMatch(teamId: TeamId, matchId: AppointmentId): Promise<Result<MatchWritten, MatchServiceError>> {
     const saved = await this.#retryOnConflict(async () => {
-      const loaded = await this.#repository.load(teamId);
+      const loaded = await this.#loadWithMatch(teamId, matchId);
       if (loaded.isErr()) return err(loaded.error);
       const { team, revision } = loaded.value;
 
@@ -221,7 +220,7 @@ export class MatchService {
     if (!team) return err({ type: 'TeamNotFound', teamId });
 
     const detail = team.appointmentDetail(matchId);
-    if (!detail || detail.appointment.type !== 'match') return err({ type: 'AppointmentNotFound', appointmentId: matchId });
+    if (!detail || !isMatchDetail(detail)) return err({ type: 'AppointmentNotFound', appointmentId: matchId });
 
     return ok({ match: detail.appointment, ratings: detail.ratings, revision });
   }
@@ -234,7 +233,7 @@ export class MatchService {
     change: MatchRatingFieldChange,
   ): Promise<Result<MatchWritten, MatchServiceError>> {
     const saved = await this.#retryOnConflict(async () => {
-      const loaded = await this.#repository.load(teamId);
+      const loaded = await this.#loadWithMatch(teamId, matchId);
       if (loaded.isErr()) return err(loaded.error);
       const { team, revision } = loaded.value;
 
@@ -287,25 +286,28 @@ export class MatchService {
   }
 
   /** „Alle Startelf“ für alle aktiven Kaderspieler ohne erfassten Einsatz. */
-  async markAllStarting(teamId: TeamId, matchId: AppointmentId): Promise<Result<MatchWritten, MatchServiceError>> {
+  async markAllStarting(teamId: TeamId, matchId: AppointmentId): Promise<Result<{ marked: number; written: MatchWritten }, MatchServiceError>> {
+    let marked = 0;
     const saved = await this.#retryOnConflict(async () => {
       const loaded = await this.#repository.load(teamId);
       if (loaded.isErr()) return err(loaded.error);
       const { team, revision } = loaded.value;
 
-      const marked = team.markAllStarting(matchId);
-      if (marked.isErr()) return err(marked.error);
+      const result = team.markAllStarting(matchId);
+      if (result.isErr()) return err(result.error);
+      // Je neu erfasstem Spieler entsteht genau ein Event.
+      marked = team.pendingEvents.length;
 
       return this.#repository.save(teamId, team, revision);
     });
     if (saved.isErr()) return err(saved.error);
 
-    return ok(await this.#waitFor(teamId, saved.value));
+    return ok({ marked, written: await this.#waitFor(teamId, saved.value) });
   }
 
   async writeNotes(teamId: TeamId, matchId: AppointmentId, notes: string): Promise<Result<MatchWritten, MatchServiceError>> {
     const saved = await this.#retryOnConflict(async () => {
-      const loaded = await this.#repository.load(teamId);
+      const loaded = await this.#loadWithMatch(teamId, matchId);
       if (loaded.isErr()) return err(loaded.error);
       const { team, revision } = loaded.value;
 
@@ -328,7 +330,7 @@ export class MatchService {
     comment: string,
   ): Promise<Result<MatchWritten, MatchServiceError>> {
     const saved = await this.#retryOnConflict(async () => {
-      const loaded = await this.#repository.load(teamId);
+      const loaded = await this.#loadWithMatch(teamId, matchId);
       if (loaded.isErr()) return err(loaded.error);
       const { team, revision } = loaded.value;
 
@@ -346,7 +348,7 @@ export class MatchService {
 
   async resetRating(teamId: TeamId, matchId: AppointmentId, playerId: PlayerId): Promise<Result<MatchWritten, MatchServiceError>> {
     const saved = await this.#retryOnConflict(async () => {
-      const loaded = await this.#repository.load(teamId);
+      const loaded = await this.#loadWithMatch(teamId, matchId);
       if (loaded.isErr()) return err(loaded.error);
       const { team, revision } = loaded.value;
 
@@ -357,6 +359,18 @@ export class MatchService {
     });
     if (saved.isErr()) return err(saved.error);
     return ok(await this.#waitFor(teamId, saved.value));
+  }
+
+  /**
+   * Lädt das Team für eine Änderung an diesem Spieltag. Die gemeinsamen Methoden des Teams (5.3.3, 5.3.6)
+   * gelten für beide Termin-Arten; hier wird die ID der anderen Art wie eine unbekannte abgelehnt.
+   */
+  async #loadWithMatch(teamId: TeamId, matchId: AppointmentId): Promise<Result<LoadedTeam, MatchServiceError>> {
+    const loaded = await this.#repository.load(teamId);
+    if (loaded.isErr()) return err(loaded.error);
+    const found = loaded.value.team.ensureMatch(matchId);
+    if (found.isErr()) return err(found.error);
+    return ok(loaded.value);
   }
 
   async #retryOnConflict(attempt: () => Promise<Result<Revision, MatchServiceError>>): Promise<Result<Revision, MatchServiceError>> {

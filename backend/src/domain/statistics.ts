@@ -146,7 +146,10 @@ export function calculateStatistics(
       const detail = details.get(appointment.appointmentId);
       if (!detail) continue;
       const rating = detail.ratings.find((r) => r.playerId === player.playerId);
-      if (!rating || !rating.counts) continue;
+      if (!rating) continue;
+      // Für die Beteiligung zählt jede erfasste Anwesenheit, auch Entschuldigt und Unentschuldigt (4.4.1).
+      if ('attendance' in rating && rating.attendance !== null) attendanceRecorded++;
+      if (!rating.counts) continue;
 
       if (appointment.type === 'match' && 'goals' in rating) {
         matchesPlayed++;
@@ -156,7 +159,6 @@ export function calculateStatistics(
       }
       if (appointment.type === 'training' && 'attendance' in rating) {
         if (rating.attendance === 'present' || rating.attendance === 'late') trainingsAttended++;
-        if (rating.attendance !== null) attendanceRecorded++;
         if (rating.grade !== null) trainingGrades.push(rating.grade);
         if (rating.attendance === 'present' || rating.attendance === 'late') presentOrLate++;
       }

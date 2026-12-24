@@ -7,6 +7,7 @@ import type { Projection } from '../projections/projection.ts';
 import { type ImagePair, type ImageVariant, MAX_IMAGE_BYTES, parseImagePair } from '../repositories/jpeg.ts';
 import { positionSchema, strongFootSchema } from '../schemas/fieldValues.ts';
 import { playerIdSchema, teamIdSchema } from '../schemas/ids.ts';
+import { playerProfileSchema } from '../schemas/playerProfile.ts';
 import type { SquadFieldChange, SquadService, SquadServiceError, SquadWritten } from '../services/squadService.ts';
 import { replyNotModified, revisionTag, sendTeamError, setWritten } from './teamResponses.ts';
 
@@ -19,11 +20,9 @@ const addPlayerBodySchema = z.strictObject({
   position: positionSchema.nullable().optional(),
 });
 
+/** Dieselben Regeln wie für `profile.json`: Was hier angenommen wird, lässt sich auch wieder lesen. */
 const newPlayerDataSchema = z.strictObject({
-  firstName: z.string().trim().min(1).max(100),
-  lastName: z.string().trim().min(1).max(100),
-  birthDate: z.string().date().nullable(),
-  strongFoot: strongFootSchema.nullable(),
+  ...playerProfileSchema.shape,
   shirtNumber: z.number().int().min(1).max(99).nullable().optional(),
   position: positionSchema.nullable().optional(),
 });
@@ -103,6 +102,8 @@ const squadRoutes: FastifyPluginAsyncZod<SquadRoutesOptions> = async (fastify, o
     async (request, reply) => {
       const read = await opts.squad.readSquad(request.params.teamId);
       if (read.isErr()) return sendTeamError(request, reply, read.error);
+      const { unreadableProfiles } = read.value;
+      if (unreadableProfiles.length > 0) request.log.error({ playerIds: unreadableProfiles }, 'Profildateien sind nicht lesbar');
       if (replyNotModified(request, reply, revisionTag(read.value.revision))) return reply;
       return read.value.squad;
     },

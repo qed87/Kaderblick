@@ -2,11 +2,12 @@ import { err, ok, type Result } from 'neverthrow';
 import type { DomainError } from '../domain/errors.ts';
 import type { AppointmentFiles } from '../repositories/appointmentFiles.ts';
 import type { PlayerFiles } from '../repositories/playerFiles.ts';
-import { buildRatingsCsv } from '../domain/csvExport.ts';
+import { buildRatingsCsv, commentKey } from '../domain/csvExport.ts';
 import type { ReadModels } from '../projections/readModels.ts';
+import type { TeamRepositoryError } from '../repositories/teamRepository.ts';
 import type { TeamId } from '../schemas/ids.ts';
 
-export type CsvServiceError = DomainError;
+export type CsvServiceError = DomainError | TeamRepositoryError;
 
 export type CsvServiceDependencies = {
   readModels: Pick<ReadModels, 'teamSummary' | 'activeTeam' | 'revision'>;
@@ -59,7 +60,7 @@ export class CsvService {
       for (const rating of details.get(appointment.appointmentId)?.ratings ?? []) {
         if (rating.hasComment) {
           const comment = await this.#appointmentFiles.readComment(teamId, appointment.appointmentId, rating.playerId);
-          if (comment.isOk() && comment.value) comments.set(rating.playerId, comment.value);
+          if (comment.isOk() && comment.value) comments.set(commentKey(appointment.appointmentId, rating.playerId), comment.value);
         }
       }
     }

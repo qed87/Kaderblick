@@ -63,9 +63,17 @@ export type MatchRatingView = RatingBase & MatchStatistics & { participation: Pa
 export type TrainingRatingView = RatingBase & { attendance: Attendance | null };
 
 /** Termin mit den Bewertungen, für die etwas erfasst ist (5.5.7). */
-export type AppointmentDetail =
-  | { appointment: MatchSummary; ratings: MatchRatingView[] }
-  | { appointment: TrainingSummary; ratings: TrainingRatingView[] };
+export type MatchDetail = { appointment: MatchSummary; ratings: MatchRatingView[] };
+export type TrainingDetail = { appointment: TrainingSummary; ratings: TrainingRatingView[] };
+export type AppointmentDetail = MatchDetail | TrainingDetail;
+
+export function isMatchDetail(detail: AppointmentDetail): detail is MatchDetail {
+  return detail.appointment.type === 'match';
+}
+
+export function isTrainingDetail(detail: AppointmentDetail): detail is TrainingDetail {
+  return detail.appointment.type === 'training';
+}
 
 // Zustand
 

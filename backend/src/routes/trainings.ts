@@ -28,6 +28,9 @@ const trainingSummarySchema = z.object({
   hasNotes: z.boolean(),
 });
 
+/** Wird von allen Antworten mit Trainingsbewertungen verwendet. */
+const trainingRatingSchema = z.object({ playerId: z.string().uuid() });
+
 const errors = {
   400: problemDetailsSchema,
   401: problemDetailsSchema,
@@ -151,7 +154,7 @@ const trainingRoutes: FastifyPluginAsyncZod<TrainingRoutesOptions> = async (fast
       schema: {
         summary: 'Bewertungen eines Trainings',
         params: trainingParamsSchema,
-        response: { 200: z.array(z.object({ playerId: z.string().uuid() })), 304: z.null(), ...errors },
+        response: { 200: z.array(trainingRatingSchema), 304: z.null(), ...errors },
       },
     },
     async (request, reply) => {
@@ -189,7 +192,7 @@ const trainingRoutes: FastifyPluginAsyncZod<TrainingRoutesOptions> = async (fast
           z.strictObject({ field: z.literal('grade'), value: z.number().nullable(), previous: z.number().nullable() }),
           z.strictObject({ field: z.literal('fairness'), value: z.number().nullable(), previous: z.number().nullable() }),
         ]),
-        response: { 200: z.object({ playerId: z.string().uuid() }), ...errors },
+        response: { 200: trainingRatingSchema, ...errors },
       },
     },
     async (request, reply) => {
@@ -214,14 +217,14 @@ const trainingRoutes: FastifyPluginAsyncZod<TrainingRoutesOptions> = async (fast
       schema: {
         summary: 'Alle aktiven Kaderspieler auf Anwesend setzen, für die noch nichts erfasst ist',
         params: trainingParamsSchema,
-        response: { 200: z.object({ revision: z.string() }), ...errors },
+        response: { 200: z.object({ marked: z.number().int() }), ...errors },
       },
     },
     async (request, reply) => {
-      const written = await opts.trainings.markAllPresent(request.params.teamId, request.params.trainingId);
-      if (written.isErr()) return sendTeamError(request, reply, written.error);
-      setWritten(reply, written.value);
-      return { revision: written.value.revision };
+      const marked = await opts.trainings.markAllPresent(request.params.teamId, request.params.trainingId);
+      if (marked.isErr()) return sendTeamError(request, reply, marked.error);
+      setWritten(reply, marked.value.written);
+      return { marked: marked.value.marked };
     },
   );
 
@@ -232,14 +235,18 @@ const trainingRoutes: FastifyPluginAsyncZod<TrainingRoutesOptions> = async (fast
         summary: 'Notiz eines Trainings schreiben',
         params: trainingParamsSchema,
         body: z.object({ notes: z.string() }),
-        response: { 200: z.object({ revision: z.string() }), ...errors },
+        response: { 200: trainingSummarySchema, ...errors },
       },
     },
     async (request, reply) => {
       const written = await opts.trainings.writeNotes(request.params.teamId, request.params.trainingId, request.body.notes);
       if (written.isErr()) return sendTeamError(request, reply, written.error);
+
+      const read = await opts.trainings.readTraining(request.params.teamId, request.params.trainingId);
+      if (read.isErr()) return sendTeamError(request, reply, read.error);
+
       setWritten(reply, written.value);
-      return { revision: written.value.revision };
+      return read.value.training;
     },
   );
 
@@ -250,19 +257,21 @@ const trainingRoutes: FastifyPluginAsyncZod<TrainingRoutesOptions> = async (fast
         summary: 'Kommentar einer Trainingsbewertung schreiben',
         params: trainingParamsSchema.extend({ playerId: z.string().uuid() }),
         body: z.object({ comment: z.string() }),
-        response: { 200: z.object({ revision: z.string() }), ...errors },
+        response: { 200: trainingRatingSchema, ...errors },
       },
     },
     async (request, reply) => {
-      const written = await opts.trainings.writeComment(
-        request.params.teamId,
-        request.params.trainingId,
-        request.params.playerId,
-        request.body.comment,
-      );
+      const { teamId, trainingId, playerId } = request.params;
+      const written = await opts.trainings.writeComment(teamId, trainingId, playerId, request.body.comment);
       if (written.isErr()) return sendTeamError(request, reply, written.error);
+
+      const detail = await opts.trainings.readTrainingDetail(teamId, trainingId);
+      if (detail.isErr()) return sendTeamError(request, reply, detail.error);
+      const rating = detail.value.ratings.find((r) => r.playerId === playerId);
+      if (!rating) return sendTeamError(request, reply, { type: 'PlayerNotInSquad', playerId });
+
       setWritten(reply, written.value);
-      return { revision: written.value.revision };
+      return rating;
     },
   );
 };

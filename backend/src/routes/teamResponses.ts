@@ -3,6 +3,7 @@ import { INTERNAL_ERROR, type ProblemDetails, sendProblem } from '../plugins/err
 import type { GlobalPosition } from '../projections/projection.ts';
 import type { ImageError } from '../repositories/jpeg.ts';
 import type { Revision } from '../repositories/teamRepository.ts';
+import type { PlayerFilesError } from '../repositories/playerFiles.ts';
 import type { TeamServiceError, TeamWritten } from '../services/teamService.ts';
 
 /** Die Revision eines Teams als `ETag`, in Anführungszeichen (6.1.4). */
@@ -53,7 +54,7 @@ function problem(type: string, status: number, title: string, detail: string): P
 }
 
 /** Fehler eines Team-Vorgangs, auch ein ungültiges Bild, das die Route vor dem Service erkennt. */
-export type TeamProblemSource = TeamServiceError | ImageError;
+export type TeamProblemSource = TeamServiceError | ImageError | PlayerFilesError;
 
 /** Fachliche Fehler und Fehler des Repositorys als Problem Details (5.3.9). Ohne personenbezogene Daten. */
 export function teamProblem(error: TeamProblemSource): ProblemDetails | undefined {
@@ -130,6 +131,7 @@ export function teamProblem(error: TeamProblemSource): ProblemDetails | undefine
     case 'InvalidEvent':
     case 'EventStoreError':
     case 'FileStoreError':
+    case 'InvalidProfile':
       return undefined;
   }
 }
