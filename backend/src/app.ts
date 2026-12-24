@@ -137,6 +137,13 @@ async function app(fastify: FastifyInstance, opts: AppOptions) {
     prefix: API_PREFIX,
     statistics,
   });
+  const csv = new CsvService({
+    readModels: fastify.readModels,
+  });
+  await fastify.register(csvRoutes, {
+    prefix: API_PREFIX,
+    csv,
+  });
 }
 
 export default fp(app, { name: 'kaderblick-app', dependencies: ['kaderblick-config'] });
