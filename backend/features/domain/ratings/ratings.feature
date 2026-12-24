@@ -152,6 +152,25 @@ Feature: Ratings
         | event          | appointmentId | playerId | attribute | stars |
         | AttributeRated | M1            | Mia      | technique | 3     |
 
+    Scenario Outline: Withdraw the stars for an attribute
+      Given "Mia" takes part in "<appointment>"
+      And "Mia" has <stars> stars for "effort" in "<appointment>"
+      When the stars of "Mia" for "effort" in "<appointment>" are withdrawn
+      Then the following is recorded:
+        | event                    | appointmentId | playerId | attribute |
+        | AttributeRatingWithdrawn | <appointment> | Mia      | effort    |
+
+      Examples:
+        | appointment | stars |
+        | M1          | 3     |
+        | T1          | 0     |
+
+    Scenario: Withdrawing stars that do not exist records nothing
+      Given "Mia" takes part in "M1"
+      And "Mia" has 3 stars for "effort" in "M1"
+      When the stars of "Mia" for "technique" in "M1" are withdrawn
+      Then nothing is recorded
+
   Rule: Performance values need participation (rule 6)
 
     Scenario Outline: A performance value without participation is rejected
@@ -165,6 +184,7 @@ Feature: Ratings
         | "Mia" gets fairness grade 2 in "T1"                 |
         | the fairness grade of "Mia" in "T1" is withdrawn    |
         | "Mia" gets 3 stars for "effort" in "M1"             |
+        | the stars of "Mia" for "effort" in "M1" are withdrawn |
 
     Scenario Outline: A player who does not take part cannot be graded
       Given "Mia" does not take part in "<appointment>" as "<status>"

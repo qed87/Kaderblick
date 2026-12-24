@@ -6,6 +6,7 @@ import {
   NO_PERFORMANCE,
   participationCounts,
   type Performance,
+  withoutAttribute,
 } from '../domain/rating.ts';
 import type { Attendance, Competition, Focus, Participation, Position, Venue } from '../schemas/fieldValues.ts';
 import type { AppointmentId, PlayerId, TeamId } from '../schemas/ids.ts';
@@ -102,6 +103,7 @@ type CommonRatingEvent = EventOf<
   | 'FairnessGraded'
   | 'FairnessGradeWithdrawn'
   | 'AttributeRated'
+  | 'AttributeRatingWithdrawn'
   | 'RatingCommentWritten'
   | 'RatingCommentRemoved'
 >;
@@ -129,6 +131,14 @@ function applyCommonRatingEvent<R extends RatingState>(rating: R, event: CommonR
         performance: {
           ...rating.performance,
           attributes: { ...rating.performance.attributes, [event.data.attribute]: event.data.stars },
+        },
+      };
+    case 'AttributeRatingWithdrawn':
+      return {
+        ...rating,
+        performance: {
+          ...rating.performance,
+          attributes: withoutAttribute(rating.performance.attributes, event.data.attribute),
         },
       };
     case 'RatingCommentWritten':
@@ -307,6 +317,7 @@ export class TeamReadModel {
       case 'FairnessGraded':
       case 'FairnessGradeWithdrawn':
       case 'AttributeRated':
+      case 'AttributeRatingWithdrawn':
       case 'RatingCommentWritten':
       case 'RatingCommentRemoved':
         this.#updateRating(event.data.appointmentId, event.data.playerId, {

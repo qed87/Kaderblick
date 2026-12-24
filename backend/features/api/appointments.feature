@@ -133,6 +133,14 @@ Feature: Matches and trainings are separate resources
         | training | Tuesday   | attendance    | "late"     | fairness             | null     | 1     | fairness          | 1          |
         | training | Tuesday   | attendance    | "late"     | attributes.duels     | null     | 0     | attributes.duels  | 0          |
 
+    Scenario: Withdrawn stars count as not rated, not as zero
+      Given the trainer has changed the rating field "attendance" of "Anna" in the training "Tuesday" from null to "present"
+      And the trainer has changed the rating field "attributes.effort" of "Anna" in the training "Tuesday" from null to 3
+      And the trainer has changed the rating field "attributes.duels" of "Anna" in the training "Tuesday" from null to 4
+      When the trainer changes the rating field "attributes.effort" of "Anna" in the training "Tuesday" from 3 to null
+      Then the response status is 200
+      And the field "attributes" of the rating in the response is {"duels":4}
+
     Scenario: A second kind of card and withdrawing the first
       Given the trainer has changed the rating field "participation" of "Anna" in the match "Cup final" from null to "starting"
       And the trainer has changed the rating field "cards.yellow" of "Anna" in the match "Cup final" from false to true

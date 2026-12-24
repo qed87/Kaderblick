@@ -455,6 +455,25 @@ export class Team {
     );
   }
 
+  withdrawAttribute(
+    appointmentId: AppointmentId,
+    playerId: PlayerId,
+    attribute: Attribute,
+    previous?: number | null,
+  ): Result<void, DomainError> {
+    return this.#editRating(
+      this.#appointment(appointmentId).map((found) => found.rating(playerId)),
+      playerId,
+      (rating) => ({
+        field: `attributes.${attribute}`,
+        current: rating.performance.attributes[attribute] ?? null,
+        value: null,
+        previous,
+      }),
+      (rating) => rating.withdrawAttribute(attribute),
+    );
+  }
+
   /**
    * Auch für inaktive Spieler: Der Kommentar ist kein Leistungswert. Er liegt als Datei vor; den
    * Bearbeitungskonflikt prüft deshalb der Service mit dem Text der Datei.
@@ -770,6 +789,7 @@ export class Team {
       case 'FairnessGraded':
       case 'FairnessGradeWithdrawn':
       case 'AttributeRated':
+      case 'AttributeRatingWithdrawn':
       case 'RatingCommentWritten':
       case 'RatingCommentRemoved':
       case 'RatingReset':

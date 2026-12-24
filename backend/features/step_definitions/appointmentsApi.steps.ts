@@ -42,6 +42,11 @@ Given('team 1 has the squad {string}', async function (this: KaderblickWorld, pl
   }
 });
 
+Given('the profile of {string} was imported without a date of birth', async function (this: KaderblickWorld, name: string) {
+  const profile = { firstName: 'Test', lastName: name, birthDate: null, strongFoot: null };
+  (await new PlayerFiles(this.files).writeProfile(this.team.playerId(name), profile))._unsafeUnwrap();
+});
+
 Given('the profile of {string} is damaged', async function (this: KaderblickWorld, name: string) {
   (await this.files.write(['player', this.team.playerId(name), 'profile.json'], '{ damaged'))._unsafeUnwrap();
 });

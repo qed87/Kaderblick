@@ -216,7 +216,9 @@ export abstract class AppointmentService<Summary extends SummaryBase, Rating ext
           ? team.withdrawFairnessGrade(appointmentId, playerId, change.previous)
           : team.gradeFairness(appointmentId, playerId, change.value, change.previous);
       default:
-        return team.rateAttribute(appointmentId, playerId, ATTRIBUTES[change.field], change.value, change.previous);
+        return change.value === null
+          ? team.withdrawAttribute(appointmentId, playerId, ATTRIBUTES[change.field], change.previous)
+          : team.rateAttribute(appointmentId, playerId, ATTRIBUTES[change.field], change.value, change.previous);
     }
   }
 

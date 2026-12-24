@@ -143,6 +143,7 @@ const attributeRatedSchema = event(
   'AttributeRated',
   rating({ attribute: attributeSchema, stars: z.number().int() }),
 );
+const attributeRatingWithdrawnSchema = event('AttributeRatingWithdrawn', rating({ attribute: attributeSchema }));
 const ratingCommentWrittenSchema = event('RatingCommentWritten', ratingOnly);
 const ratingCommentRemovedSchema = event('RatingCommentRemoved', ratingOnly);
 const ratingResetSchema = event('RatingReset', ratingOnly);
@@ -206,6 +207,7 @@ export const teamEventSchema = z.discriminatedUnion('type', [
   fairnessGradedSchema,
   fairnessGradeWithdrawnSchema,
   attributeRatedSchema,
+  attributeRatingWithdrawnSchema,
   ratingCommentWrittenSchema,
   ratingCommentRemovedSchema,
   ratingResetSchema,
@@ -289,6 +291,7 @@ export type RatingEvent = Extract<
       | 'FairnessGraded'
       | 'FairnessGradeWithdrawn'
       | 'AttributeRated'
+      | 'AttributeRatingWithdrawn'
       | 'RatingCommentWritten'
       | 'RatingCommentRemoved'
       | 'RatingReset';

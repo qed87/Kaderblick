@@ -291,14 +291,13 @@ function ratingEdit(
         ? team.withdrawFairnessGrade(appointmentId, playerId, seen)
         : team.gradeFairness(appointmentId, playerId, z.number().parse(value), seen);
     }
-    case 'attributes':
-      return team.rateAttribute(
-        appointmentId,
-        playerId,
-        attributeSchema.parse(key),
-        z.number().parse(value),
-        nullable(z.number(), previous),
-      );
+    case 'attributes': {
+      const attribute = attributeSchema.parse(key);
+      const seen = nullable(z.number(), previous);
+      return value === null
+        ? team.withdrawAttribute(appointmentId, playerId, attribute, seen)
+        : team.rateAttribute(appointmentId, playerId, attribute, z.number().parse(value), seen);
+    }
     case 'goals':
       return team.recordGoals(appointmentId, playerId, z.number().parse(value), z.number().parse(previous));
     case 'assists':

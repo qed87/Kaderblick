@@ -23,7 +23,7 @@ const topicSchema = z.string().trim().max(200).nullable();
 const countSchema = z.number().int().min(0);
 const resultSchema = z.strictObject({ goalsFor: countSchema, goalsAgainst: countSchema }).nullable();
 const gradeSchema = z.number().min(1).max(6).nullable();
-const starsSchema = z.number().int().min(0).max(5);
+const starsSchema = z.number().int().min(0).max(5).nullable();
 
 /** Eine Einzelfeld-Änderung mit dem zuletzt gesehenen Wert (6.1.3). */
 function change<Field extends string, Value extends z.ZodType, Previous extends z.ZodType>(

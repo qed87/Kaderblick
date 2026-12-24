@@ -79,7 +79,7 @@ Die App gliedert sich in fünf Reiter: `Kader`, `Termine`, `Auswertungen`, `Team
 | Wappen im Frontend zuschneiden | Das Frontend schneidet das Wappen zu und schickt Original und Zuschnitt als JPEG (max. 5 MB je Bild). Das Backend prüft nur Typ und Größe und braucht keine Bildbibliothek. |
 | Aktives Team pro Trainer | Das aktive Team wird pro Trainer im Backend gespeichert und gilt auf allen Endgeräten des Trainers. |
 | Aktualität im Frontend | Schreibende Endpunkte antworten erst, wenn die Read-Models die neue Revision verarbeitet haben (höchstens 2 Sekunden). Änderungen anderer Trainer erkennt das Frontend per Polling (Ansichtswechsel, Fenster im Vordergrund, alle 30 Sekunden) mit der Team-Revision als `ETag`. Hat ein anderer Trainer ein Feld inzwischen geändert, wird das Speichern dieses Feldes mit `409 EditConflict` abgelehnt. Kein Push (Details siehe [7](#7-gemeinsamer-datenstand)). |
-| Geburtsdatum Pflicht | Ein neuer Spieler braucht Vorname, Name und Geburtsdatum. So lassen sich gleichnamige Spieler unterscheiden. |
+| Geburtsdatum Pflicht | Ein neuer Spieler braucht Vorname, Name und Geburtsdatum. So lassen sich gleichnamige Spieler unterscheiden. Nur beim Import darf es fehlen ([8.3.2](#832-zuordnung-der-felder)); das Profil speichert dann `birthDate: null`. |
 | Spieler endgültig löschen | Nur durch den Betreiber auf Anfrage (DSGVO), nicht in der App. Trainer entfernen Spieler aus dem Kader; Spieler ohne Team löscht der tägliche Aufräumjob. |
 | Kader übernehmen | Spieler eines anderen Teams lassen sich gesammelt übernehmen, mit Rückennummer und Position, ohne Bewertungen. Das Profil wird über die `playerId` geteilt, nicht kopiert. |
 | Termine ohne Uhrzeit | Termine (Spieltage und Trainings) haben nur ein Datum. |
@@ -324,7 +324,7 @@ Termindaten wie in der Liste, dazu die Notiz und der Button **Bearbeiten** (Term
 | Einsatz | Startelf, Eingewechselt, Nicht dabei |
 | Leistungsnote | 1–6 in halben Schritten, leer möglich |
 | Fairness | 1–6, leer möglich |
-| Eigenschaften | je 0–5 Sterne: Einsatz & Laufbereitschaft, Technik, Spielverständnis, Zweikampf, Teamgeist |
+| Eigenschaften | je 0–5 Sterne, leer möglich: Einsatz & Laufbereitschaft, Technik, Spielverständnis, Zweikampf, Teamgeist. 0 Sterne sind eine Bewertung und zählen im Durchschnitt, leer heißt nicht bewertet. |
 | Tore, Vorlagen, Paraden | ganze Zahl ≥ 0 mit Plus- und Minus-Buttons |
 | Karten | Gelb, Gelb-Rot, Rot je als Schalter |
 | Kommentar | Freitext bis 2000 Zeichen |
@@ -336,7 +336,7 @@ Termindaten wie in der Liste, dazu die Notiz und der Button **Bearbeiten** (Term
 | Anwesenheit | Anwesend, Verspätet, Entschuldigt, Unentschuldigt |
 | Leistungsnote | 1–6 in halben Schritten, leer möglich |
 | Fairness | 1–6, leer möglich |
-| Eigenschaften | je 0–5 Sterne wie beim Spieltag |
+| Eigenschaften | je 0–5 Sterne, leer möglich, wie beim Spieltag |
 | Kommentar | Freitext bis 2000 Zeichen |
 
 Verhalten in beiden Dialogen:
@@ -913,6 +913,7 @@ Diese Methoden gelten für Spiel- und Trainingsbewertungen gleichermaßen. Alle 
 | `gradeFairness(appointmentId, playerId, grade)` | `FairnessGraded { grade }` | 1, 3–6, 8 |
 | `withdrawFairnessGrade(appointmentId, playerId)` | `FairnessGradeWithdrawn {}` | 1, 3–6 |
 | `rateAttribute(appointmentId, playerId, attribute, stars)` | `AttributeRated { attribute, stars }` | 1, 3–6, 8 |
+| `withdrawAttribute(appointmentId, playerId, attribute)` | `AttributeRatingWithdrawn { attribute }` | 1, 3–6 |
 | `writeRatingComment(appointmentId, playerId)` | `RatingCommentWritten {}` (Text als Datei) | 1, 3, 5 |
 | `removeRatingComment(appointmentId, playerId)` | `RatingCommentRemoved {}` | 1, 3, 5 |
 | `resetRating(appointmentId, playerId)` | `RatingReset {}` (zurück auf „nicht erfasst“, Werte verfallen, Kommentar bleibt) | 1, 3, 5 |
@@ -1680,7 +1681,4 @@ Die Jobs laufen im Backend-Prozess. Zeitpunkte liegen außerhalb der Backup-Zeit
 
 ## 9. Offene Punkte
 
-Offene Punkte, die bei der Umsetzung entstehen, werden hier gesammelt.
-
-- **Eigenschaft zurücknehmen:** Für Noten gibt es `withdraw…`-Methoden, für Sterne nicht. Die API lehnt `value: null` bei `attributes.*` deshalb mit `400` ab.
-- **Geburtsdatum beim Import:** In [4.2.1](#421-spieler-hinzufügen) ist es Pflicht, nach [8.3.2](#832-zuordnung-der-felder) darf es leer bleiben. Das Profil verlangt derzeit ein Datum.
+Keine. Neue offene Punkte, die bei der Umsetzung entstehen, werden hier gesammelt.

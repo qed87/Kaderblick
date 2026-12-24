@@ -3,14 +3,16 @@ import { strongFootSchema } from './fieldValues.ts';
 
 const nameSchema = z.string().trim().min(1).max(50);
 
+export const birthDateSchema = z.iso.date();
+
 /**
- * Spielerprofil aus `profile.json` (4.2.1). Dass das Geburtsdatum nicht in der Zukunft liegt,
- * prüft die Eingabe gegen die Uhr, nicht die gespeicherte Datei.
+ * Spielerprofil aus `profile.json` (4.2.1). Ohne Geburtsdatum sind nur importierte Spieler (8.3.2);
+ * dass es bei neuen Spielern angegeben ist und nicht in der Zukunft liegt, prüft die Eingabe.
  */
 export const playerProfileSchema = z.object({
   firstName: nameSchema,
   lastName: nameSchema,
-  birthDate: z.iso.date(),
+  birthDate: birthDateSchema.nullable(),
   strongFoot: strongFootSchema.nullable(),
 });
 export type PlayerProfile = z.infer<typeof playerProfileSchema>;

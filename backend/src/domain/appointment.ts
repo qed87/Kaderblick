@@ -131,6 +131,7 @@ export abstract class Appointment<R extends Rating> {
       case 'FairnessGraded':
       case 'FairnessGradeWithdrawn':
       case 'AttributeRated':
+      case 'AttributeRatingWithdrawn':
       case 'RatingCommentWritten':
       case 'RatingCommentRemoved':
       case 'RatingReset':

@@ -6,7 +6,7 @@ import { problemDetailsSchema } from '../plugins/errorHandler.ts';
 import { type ImagePair, MAX_IMAGE_BYTES, parseImagePair } from '../repositories/jpeg.ts';
 import { positionSchema } from '../schemas/fieldValues.ts';
 import { playerIdSchema, teamIdSchema } from '../schemas/ids.ts';
-import { playerProfileSchema } from '../schemas/playerProfile.ts';
+import { birthDateSchema, playerProfileSchema } from '../schemas/playerProfile.ts';
 import { squadPlayerSchema } from '../schemas/squadPlayer.ts';
 import type { SquadService } from '../services/squadService.ts';
 import { replyNotModified, revisionTag, sendTeamError, setWritten } from './teamResponses.ts';
@@ -20,10 +20,10 @@ const addPlayerBodySchema = z.strictObject({
   position: positionSchema.nullable().optional(),
 });
 
-/** Dieselben Regeln wie für `profile.json`: Was hier angenommen wird, lässt sich auch wieder lesen. */
+/** Regeln wie für `profile.json`, damit sich jedes angelegte Profil lesen lässt; das Geburtsdatum ist hier Pflicht. */
 const newPlayerDataSchema = z.strictObject({
   ...playerProfileSchema.shape,
-  birthDate: playerProfileSchema.shape.birthDate.refine(
+  birthDate: birthDateSchema.refine(
     (birthDate) => birthDate <= new Date().toISOString().slice(0, 10),
     'Das Geburtsdatum liegt in der Zukunft',
   ),

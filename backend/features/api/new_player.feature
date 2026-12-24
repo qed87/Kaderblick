@@ -30,6 +30,13 @@ Feature: Creating a new player
       When the trainer creates a player for team 1 with a last name of 51 characters
       Then the response is an error "ValidationError" with status 400
 
+    Scenario: An imported player without a date of birth stays readable
+      Given team 1 has the squad "Anna"
+      And the profile of "Anna" was imported without a date of birth
+      When the trainer lists the squad of team 1
+      Then the last names in the squad are "Anna"
+      And the profile statuses in the squad are "ok"
+
   Rule: A damaged profile does not hide the rest of the squad
 
     Scenario: One of two profiles cannot be read
