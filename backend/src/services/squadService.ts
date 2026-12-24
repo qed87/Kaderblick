@@ -1,12 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { err, ok, type Result, type ResultAsync } from 'neverthrow';
 import type { DomainError } from '../domain/errors.ts';
-import { Team } from '../domain/team.ts';
 import type { ReadModels } from '../projections/readModels.ts';
 import type { SquadEntry } from '../projections/teamReadModel.ts';
 import type { AppointmentFiles } from '../repositories/appointmentFiles.ts';
-import type { FileStoreError } from '../repositories/fileStore.ts';
-import type { PlayerFiles } from '../repositories/playerFiles.ts';
+import type { PlayerFiles, PlayerFilesError } from '../repositories/playerFiles.ts';
 import { profileOrDeletedPlayer, type DisplayedProfile } from '../repositories/playerFiles.ts';
 import type { ImagePair } from '../repositories/jpeg.ts';
 import type { Revision, TeamRepository, TeamRepositoryError } from '../repositories/teamRepository.ts';
@@ -14,7 +12,7 @@ import type { AppointmentId, PlayerId, TeamId } from '../schemas/ids.ts';
 import type { Position } from '../schemas/fieldValues.ts';
 import type { PlayerProfile } from '../schemas/playerProfile.ts';
 
-export type SquadWriteError = DomainError | TeamRepositoryError | FileStoreError;
+export type SquadWriteError = DomainError | TeamRepositoryError | PlayerFilesError;
 
 export type SquadServiceError = SquadWriteError;
 
@@ -25,11 +23,7 @@ export type WaitForRevision = (teamId: TeamId, revision: Revision) => Promise<bo
 /** Kaderspieler mit aufgelöstem Profil (6.2.3). */
 export type SquadPlayerView = SquadEntry & DisplayedProfile & { hasPhoto: boolean };
 
-export type NewPlayerInput = {
-  firstName: string;
-  lastName: string;
-  birthDate: string | null;
-  strongFoot: PlayerProfile['strongFoot'];
+export type NewPlayerInput = PlayerProfile & {
   shirtNumber?: number | null;
   position?: Position | null;
 };
@@ -68,8 +62,13 @@ export class SquadService {
     this.#appointmentFiles = deps.appointmentFiles;
   }
 
-  /** Kader eines nicht gelöschten Teams mit Profildaten. */
-  async readSquad(teamId: TeamId): Promise<Result<{ squad: SquadPlayerView[]; revision: Revision }, SquadServiceError>> {
+  /**
+   * Kader eines nicht gelöschten Teams mit Profildaten. Eine beschädigte Profildatei macht nicht den
+   * ganzen Kader unlesbar: Für sie gelten die Standardwerte (5.4.6), `unreadableProfiles` nennt sie.
+   */
+  async readSquad(
+    teamId: TeamId,
+  ): Promise<Result<{ squad: SquadPlayerView[]; unreadableProfiles: PlayerId[]; revision: Revision }, SquadServiceError>> {
     const summary = this.#readModels.teamSummary(teamId);
     const revision = this.#readModels.revision(teamId);
     if (!summary || revision === undefined) return err({ type: 'TeamNotFound', teamId });
@@ -79,11 +78,15 @@ export class SquadService {
     if (!team) return err({ type: 'TeamNotFound', teamId });
     const entries = team.squad();
     const squad: SquadPlayerView[] = [];
+    const unreadableProfiles: PlayerId[] = [];
 
     for (const entry of entries) {
       const profileResult = await this.#playerFiles.readProfile(entry.playerId);
-      if (profileResult.isErr()) return err(profileResult.error);
-      const profile = profileOrDeletedPlayer(profileResult.value);
+      if (profileResult.isErr()) {
+        if (profileResult.error.type !== 'InvalidProfile') return err(profileResult.error);
+        unreadableProfiles.push(entry.playerId);
+      }
+      const profile = profileOrDeletedPlayer(profileResult.unwrapOr(null));
 
       const hasPhotoResult = await this.#playerFiles.hasPhoto(entry.playerId);
       if (hasPhotoResult.isErr()) return err(hasPhotoResult.error);
@@ -95,7 +98,7 @@ export class SquadService {
       });
     }
 
-    return ok({ squad, revision });
+    return ok({ squad, unreadableProfiles, revision });
   }
 
   /** Bestehenden Spieler dem Kader hinzufügen. */

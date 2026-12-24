@@ -207,14 +207,18 @@ const matchRoutes: FastifyPluginAsyncZod<MatchRoutesOptions> = async (fastify, o
         summary: 'Notiz eines Spieltags schreiben',
         params: matchParamsSchema,
         body: z.object({ notes: z.string() }),
-        response: { 200: z.object({ revision: z.string() }), ...errors },
+        response: { 200: matchSummarySchema, ...errors },
       },
     },
     async (request, reply) => {
       const written = await opts.matches.writeNotes(request.params.teamId, request.params.matchId, request.body.notes);
       if (written.isErr()) return sendTeamError(request, reply, written.error);
+
+      const read = await opts.matches.readMatch(request.params.teamId, request.params.matchId);
+      if (read.isErr()) return sendTeamError(request, reply, read.error);
+
       setWritten(reply, written.value);
-      return { revision: written.value.revision };
+      return read.value.match;
     },
   );
 
@@ -225,19 +229,21 @@ const matchRoutes: FastifyPluginAsyncZod<MatchRoutesOptions> = async (fastify, o
         summary: 'Kommentar einer Bewertung schreiben',
         params: matchParamsSchema.extend({ playerId: z.string().uuid() }),
         body: z.object({ comment: z.string() }),
-        response: { 200: z.object({ revision: z.string() }), ...errors },
+        response: { 200: matchRatingSchema, ...errors },
       },
     },
     async (request, reply) => {
-      const written = await opts.matches.writeComment(
-        request.params.teamId,
-        request.params.matchId,
-        request.params.playerId,
-        request.body.comment,
-      );
+      const { teamId, matchId, playerId } = request.params;
+      const written = await opts.matches.writeComment(teamId, matchId, playerId, request.body.comment);
       if (written.isErr()) return sendTeamError(request, reply, written.error);
+
+      const detail = await opts.matches.readMatchDetail(teamId, matchId);
+      if (detail.isErr()) return sendTeamError(request, reply, detail.error);
+      const rating = detail.value.ratings.find((r) => r.playerId === playerId);
+      if (!rating) return sendTeamError(request, reply, { type: 'PlayerNotInSquad', playerId });
+
       setWritten(reply, written.value);
-      return { revision: written.value.revision };
+      return rating;
     },
   );
 
@@ -247,14 +253,14 @@ const matchRoutes: FastifyPluginAsyncZod<MatchRoutesOptions> = async (fastify, o
       schema: {
         summary: 'Alle aktiven Kaderspieler auf Startelf setzen, für die noch nichts erfasst ist',
         params: matchParamsSchema,
-        response: { 200: z.object({ revision: z.string() }), ...errors },
+        response: { 200: z.object({ marked: z.number().int() }), ...errors },
       },
     },
     async (request, reply) => {
-      const written = await opts.matches.markAllStarting(request.params.teamId, request.params.matchId);
-      if (written.isErr()) return sendTeamError(request, reply, written.error);
-      setWritten(reply, written.value);
-      return { revision: written.value.revision };
+      const marked = await opts.matches.markAllStarting(request.params.teamId, request.params.matchId);
+      if (marked.isErr()) return sendTeamError(request, reply, marked.error);
+      setWritten(reply, marked.value.written);
+      return { marked: marked.value.marked };
     },
   );
 

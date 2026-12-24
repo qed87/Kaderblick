@@ -46,7 +46,7 @@ Given(
         const profile: PlayerProfile = {
           firstName: row.firstName ?? '',
           lastName: row.lastName ?? '',
-          birthDate: row.birthDate || null,
+          birthDate: row.birthDate ?? '',
           strongFoot: (row.strongFoot as any) || null,
         };
         (await playerFiles(this).writeProfile(playerId, profile))._unsafeUnwrap();
@@ -77,7 +77,7 @@ Given(
     const profile: PlayerProfile = {
       firstName: row.firstName ?? '',
       lastName: row.lastName ?? '',
-      birthDate: row.birthDate || null,
+      birthDate: row.birthDate ?? '',
       strongFoot: (row.strongFoot as any) || null,
     };
     (await playerFiles(this).writeProfile(playerId as PlayerId, profile))._unsafeUnwrap();

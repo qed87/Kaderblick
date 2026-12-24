@@ -1,0 +1,36 @@
+Feature: Creating a new player
+  The squad stays readable whatever a trainer enters for a new player.
+
+  Background:
+    Given the trainer configuration:
+      | trainerId              | name       | accessKey                          |
+      | max.muster@example.org | Max Muster | max-muster-access-key-0123456789ab |
+    And the teams:
+      | teamId | name | season  |
+      | 1      | U19  | 2026_27 |
+    And "max.muster@example.org" is logged in
+
+  Rule: First name, last name and date of birth are required
+
+    Scenario: A complete player is added
+      When the trainer creates a player for team 1 with the date of birth "2012-01-01"
+      Then the response status is 201
+      When the trainer lists the squad of team 1
+      Then the response status is 200
+
+    Scenario: A player without a date of birth is rejected
+      When the trainer creates a player for team 1 without a date of birth
+      Then the response is an error "ValidationError" with status 400
+
+    Scenario: A name with more than 50 characters is rejected
+      When the trainer creates a player for team 1 with a last name of 51 characters
+      Then the response is an error "ValidationError" with status 400
+
+  Rule: A damaged profile does not hide the rest of the squad
+
+    Scenario: One of two profiles cannot be read
+      Given team 1 has the squad "Anna, Ben"
+      And the profile of "Ben" is damaged
+      When the trainer lists the squad of team 1
+      Then the response status is 200
+      And the last names in the squad are "Anna, Gelöschter Spieler"

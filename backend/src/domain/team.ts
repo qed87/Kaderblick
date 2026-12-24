@@ -286,6 +286,11 @@ export class Team {
 
   // 5.3.4 Spieltage
 
+  /** Ob die ID zu einem bestehenden Spieltag gehört; für die gemeinsamen Methoden aus 5.3.3 und 5.3.6. */
+  ensureMatch(matchId: AppointmentId): Result<void, DomainError> {
+    return this.#match(matchId).map(() => undefined);
+  }
+
   scheduleMatch(input: ScheduleMatch): Result<void, DomainError> {
     const idFree = this.#ensureIdFree(input.matchId);
     if (idFree.isErr()) return err(idFree.error);
@@ -336,6 +341,11 @@ export class Team {
   }
 
   // 5.3.5 Trainings
+
+  /** Ob die ID zu einem bestehenden Training gehört; für die gemeinsamen Methoden aus 5.3.3 und 5.3.6. */
+  ensureTraining(trainingId: AppointmentId): Result<void, DomainError> {
+    return this.#training(trainingId).map(() => undefined);
+  }
 
   scheduleTraining(input: ScheduleTraining): Result<void, DomainError> {
     const idFree = this.#ensureIdFree(input.trainingId);
