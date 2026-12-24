@@ -17,24 +17,24 @@ Feature: Managing the squad
         | 1      | U19  | 2026_27 |
       And team 1 has the players:
         | playerId                             | firstName | lastName | birthDate  | strongFoot | shirtNumber | position | active |
-        | 11111111-1111-1111-1111-111111111111 | Max       | Muster   | 2010-03-15 | right      | 10          | ST       | true   |
-        | 22222222-2222-2222-2222-222222222222 | Erika     | Beispiel | 2009-07-22 | left       |             | AB       | false  |
+        | 11111111-1111-4111-8111-111111111111 | Max       | Muster   | 2010-03-15 | right      | 10          | ST       | true   |
+        | 22222222-2222-4222-8222-222222222222 | Erika     | Beispiel | 2009-07-22 | left       |             | AB       | false  |
       And "max.muster@example.org" is logged in
       When the trainer lists the squad of team 1
       Then the response status is 200
       And the squad is:
         | playerId                             | firstName | lastName | birthDate  | strongFoot | shirtNumber | position | active | hasPhoto |
-        | 11111111-1111-1111-1111-111111111111 | Max       | Muster   | 2010-03-15 | right      | 10          | ST       | true   | false    |
-        | 22222222-2222-2222-2222-222222222222 | Erika     | Beispiel | 2009-07-22 | left       |             | AB       | false  | false    |
+        | 11111111-1111-4111-8111-111111111111 | Max       | Muster   | 2010-03-15 | right      | 10          | ST       | true   | false    |
+        | 22222222-2222-4222-8222-222222222222 | Erika     | Beispiel | 2009-07-22 | left       |             | AB       | false  | false    |
 
     Scenario: A player without a profile is shown as deleted
       Given the teams:
         | teamId | name | season  |
         | 1      | U19  | 2026_27 |
-      And team 1 has the player "33333333-3333-3333-3333-333333333333" without a profile
+      And team 1 has the player "33333333-3333-4333-8333-333333333333" without a profile
       And "max.muster@example.org" is logged in
       When the trainer lists the squad of team 1
-      Then the squad contains the deleted player "33333333-3333-3333-3333-333333333333"
+      Then the squad contains the deleted player "33333333-3333-4333-8333-333333333333"
 
     Scenario: An unchanged squad is not sent again
       Given the teams:
@@ -66,24 +66,33 @@ Feature: Managing the squad
       Given the teams:
         | teamId | name | season  |
         | 1      | U19  | 2026_27 |
-      And the player "11111111-1111-1111-1111-111111111111" has the profile:
+      And the player "11111111-1111-4111-8111-111111111111" has the profile:
         | firstName | lastName | birthDate  | strongFoot |
         | Max       | Muster   | 2010-03-15 | right      |
       And "max.muster@example.org" is logged in
-      When the trainer adds the player "11111111-1111-1111-1111-111111111111" to team 1 with shirt number 10 and position "ST"
+      When the trainer adds the player "11111111-1111-4111-8111-111111111111" to team 1 with shirt number 10 and position "ST"
       Then the response status is 201
-      And the response contains the player "11111111-1111-1111-1111-111111111111"
+      And the location is "/api/v1/teams/1/squad/11111111-1111-4111-8111-111111111111"
+      And the response contains the player "11111111-1111-4111-8111-111111111111"
       When the trainer lists the squad of team 1
-      Then the squad contains the player "11111111-1111-1111-1111-111111111111" with shirt number 10 and position "ST"
+      Then the squad contains the player "11111111-1111-4111-8111-111111111111" with shirt number 10 and position "ST"
 
     Scenario: Adding a player who is already in the squad
       Given the teams:
         | teamId | name | season  |
         | 1      | U19  | 2026_27 |
-      And team 1 has the player "11111111-1111-1111-1111-111111111111"
+      And team 1 has the player "11111111-1111-4111-8111-111111111111"
       And "max.muster@example.org" is logged in
-      When the trainer adds the player "11111111-1111-1111-1111-111111111111" to team 1
-      Then the response is an error "PlayerAlreadyInSquad" with status 422
+      When the trainer adds the player "11111111-1111-4111-8111-111111111111" to team 1
+      Then the response is an error "PlayerAlreadyInSquad" with status 409
+
+    Scenario: An unknown player cannot be added
+      Given the teams:
+        | teamId | name | season  |
+        | 1      | U19  | 2026_27 |
+      And "max.muster@example.org" is logged in
+      When the trainer adds the player "44444444-4444-4444-8444-444444444444" to team 1
+      Then the response is an error "PlayerNotFound" with status 404
 
     Scenario: The squad requires a session
       When the visitor lists the squad of team 1

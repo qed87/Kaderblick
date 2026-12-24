@@ -229,6 +229,7 @@ const teamRoutes: FastifyPluginAsyncZod<TeamRoutesOptions> = async (fastify, opt
     async (request, reply) => {
       const deleted = await opts.teams.deleteTeam(request.params.teamId);
       if (deleted.isErr()) return sendTeamError(request, reply, deleted.error);
+      setWritten(reply, deleted.value);
       return reply.code(204).send(null);
     },
   );
@@ -241,13 +242,14 @@ const teamRoutes: FastifyPluginAsyncZod<TeamRoutesOptions> = async (fastify, opt
         params: teamParamsSchema,
         querystring: crestQuerySchema,
         produces: ['image/jpeg'],
-        response: { 200: imagePartSchema, ...errors },
+        response: { 200: imagePartSchema, 304: z.null(), ...errors },
       },
     },
     async (request, reply) => {
-      const image = await opts.teams.readCrest(request.params.teamId, request.query.variant);
-      if (image.isErr()) return sendTeamError(request, reply, image.error);
-      return reply.type('image/jpeg').send(image.value);
+      const read = await opts.teams.readCrest(request.params.teamId, request.query.variant);
+      if (read.isErr()) return sendTeamError(request, reply, read.error);
+      if (replyNotModified(request, reply, revisionTag(read.value.revision))) return reply;
+      return reply.type('image/jpeg').send(read.value.image);
     },
   );
 
@@ -291,6 +293,7 @@ const teamRoutes: FastifyPluginAsyncZod<TeamRoutesOptions> = async (fastify, opt
     async (request, reply) => {
       const removed = await opts.teams.removeCrest(request.params.teamId);
       if (removed.isErr()) return sendTeamError(request, reply, removed.error);
+      setWritten(reply, removed.value);
       return reply.code(204).send(null);
     },
   );

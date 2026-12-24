@@ -6,6 +6,7 @@ import {
   NO_PERFORMANCE,
   participationCounts,
   type Performance,
+  withoutAttribute,
 } from '../domain/rating.ts';
 import type { Attendance, Competition, Focus, Participation, Position, Venue } from '../schemas/fieldValues.ts';
 import type { AppointmentId, PlayerId, TeamId } from '../schemas/ids.ts';
@@ -50,6 +51,8 @@ export type TrainingSummary = AppointmentBase & {
   duration: number;
   topic: string | null;
   focus: Focus;
+  /** Anwesend und Verspätet, für „14 von 16 anwesend“ (4.3.2). */
+  participantCount: number;
 };
 
 export type AppointmentSummary = MatchSummary | TrainingSummary;
@@ -66,14 +69,6 @@ export type TrainingRatingView = RatingBase & { attendance: Attendance | null };
 export type MatchDetail = { appointment: MatchSummary; ratings: MatchRatingView[] };
 export type TrainingDetail = { appointment: TrainingSummary; ratings: TrainingRatingView[] };
 export type AppointmentDetail = MatchDetail | TrainingDetail;
-
-export function isMatchDetail(detail: AppointmentDetail): detail is MatchDetail {
-  return detail.appointment.type === 'match';
-}
-
-export function isTrainingDetail(detail: AppointmentDetail): detail is TrainingDetail {
-  return detail.appointment.type === 'training';
-}
 
 // Zustand
 
@@ -108,6 +103,7 @@ type CommonRatingEvent = EventOf<
   | 'FairnessGraded'
   | 'FairnessGradeWithdrawn'
   | 'AttributeRated'
+  | 'AttributeRatingWithdrawn'
   | 'RatingCommentWritten'
   | 'RatingCommentRemoved'
 >;
@@ -135,6 +131,14 @@ function applyCommonRatingEvent<R extends RatingState>(rating: R, event: CommonR
         performance: {
           ...rating.performance,
           attributes: { ...rating.performance.attributes, [event.data.attribute]: event.data.stars },
+        },
+      };
+    case 'AttributeRatingWithdrawn':
+      return {
+        ...rating,
+        performance: {
+          ...rating.performance,
+          attributes: withoutAttribute(rating.performance.attributes, event.data.attribute),
         },
       };
     case 'RatingCommentWritten':
@@ -313,6 +317,7 @@ export class TeamReadModel {
       case 'FairnessGraded':
       case 'FairnessGradeWithdrawn':
       case 'AttributeRated':
+      case 'AttributeRatingWithdrawn':
       case 'RatingCommentWritten':
       case 'RatingCommentRemoved':
         this.#updateRating(event.data.appointmentId, event.data.playerId, {
@@ -404,13 +409,25 @@ export class TeamReadModel {
       .map(appointmentSummary);
   }
 
+  /** Bestehende Termine mit ihren Bewertungen, nach Datum sortiert. */
+  appointmentDetails(): AppointmentDetail[] {
+    return this.appointments().flatMap(({ appointmentId }) => this.appointmentDetail(appointmentId) ?? []);
+  }
+
   appointmentDetail(appointmentId: AppointmentId): AppointmentDetail | undefined {
-    const appointment = this.#appointments.get(appointmentId);
-    if (!appointment) return undefined;
-    if (appointment.type === 'match') {
-      return { appointment: matchSummary(appointment), ratings: [...appointment.ratings].map(matchRatingView) };
-    }
-    return { appointment: trainingSummary(appointment), ratings: [...appointment.ratings].map(trainingRatingView) };
+    return this.matchDetail(appointmentId) ?? this.trainingDetail(appointmentId);
+  }
+
+  matchDetail(matchId: AppointmentId): MatchDetail | undefined {
+    const match = this.#appointments.get(matchId);
+    if (match?.type !== 'match') return undefined;
+    return { appointment: matchSummary(match), ratings: [...match.ratings].map(matchRatingView) };
+  }
+
+  trainingDetail(trainingId: AppointmentId): TrainingDetail | undefined {
+    const training = this.#appointments.get(trainingId);
+    if (training?.type !== 'training') return undefined;
+    return { appointment: trainingSummary(training), ratings: [...training.ratings].map(trainingRatingView) };
   }
 
   #updatePlayer(playerId: PlayerId, change: Partial<SquadEntry>): void {
@@ -490,6 +507,7 @@ function trainingSummary(training: TrainingState): TrainingSummary {
     duration: training.duration,
     topic: training.topic,
     focus: [...training.focus],
+    participantCount: [...training.ratings.values()].filter((rating) => attendanceCounts(rating.attendance)).length,
     ratedCount: ratedCount(training),
     hasNotes: training.hasNotes,
   };
@@ -523,4 +541,14 @@ function trainingRatingView([playerId, rating]: [PlayerId, TrainingRatingState])
     ...performanceView(rating.performance),
     hasComment: rating.hasComment,
   };
+}
+
+/** Spielbewertung, für die noch nichts erfasst ist. */
+export function emptyMatchRating(playerId: PlayerId): MatchRatingView {
+  return matchRatingView([playerId, NO_MATCH_RATING]);
+}
+
+/** Trainingsbewertung, für die noch nichts erfasst ist. */
+export function emptyTrainingRating(playerId: PlayerId): TrainingRatingView {
+  return trainingRatingView([playerId, NO_TRAINING_RATING]);
 }

@@ -14,7 +14,7 @@ import type { SubscribeToTeamEvents } from './repositories/kurrentTeamEvents.ts'
 import { KurrentTeamRepository } from './repositories/kurrentTeamRepository.ts';
 import { PlayerFiles } from './repositories/playerFiles.ts';
 import { TeamFiles } from './repositories/teamFiles.ts';
-import type { TeamRepository } from './repositories/teamRepository.ts';
+import type { Revision, TeamRepository } from './repositories/teamRepository.ts';
 import { TrainerSettingsFiles } from './repositories/trainerSettings.ts';
 import sessionRoutes from './routes/session.ts';
 import settingsRoutes from './routes/settings.ts';
@@ -25,6 +25,7 @@ import statisticsRoutes from './routes/statistics.ts';
 import csvRoutes from './routes/csv.ts';
 import systemRoutes from './routes/system.ts';
 import teamRoutes from './routes/teams.ts';
+import type { TeamId } from './schemas/ids.ts';
 import { SettingsService } from './services/settingsService.ts';
 import { SquadService } from './services/squadService.ts';
 import { MatchService } from './services/matchService.ts';
@@ -63,26 +64,19 @@ async function app(fastify: FastifyInstance, opts: AppOptions) {
   const trainers = new TrainerDirectory(fastify.config.trainers);
   const fileStore = opts.fileStore ?? new NodeFileStore(fastify.config.dataDir);
   const settings = new SettingsService(new TrainerSettingsFiles(fileStore), fastify.readModels);
-  const teams = new TeamService({
+  const teamData = {
     repository: opts.teamRepository ?? new KurrentTeamRepository(fastify.kurrentDb),
-    waitForRevision: (teamId, revision) => fastify.projection.waitForRevision(teamId, revision),
-    overview: fastify.readModels,
-    files: new TeamFiles(fileStore),
-    activateTeam: (trainerId, teamId) => settings.activate(trainerId, teamId),
-  });
-  const squad = new SquadService({
-    repository: opts.teamRepository ?? new KurrentTeamRepository(fastify.kurrentDb),
-    waitForRevision: (teamId, revision) => fastify.projection.waitForRevision(teamId, revision),
+    waitForRevision: (teamId: TeamId, revision: Revision) => fastify.projection.waitForRevision(teamId, revision),
     readModels: fastify.readModels,
     playerFiles: new PlayerFiles(fileStore),
     appointmentFiles: new AppointmentFiles(fileStore),
-  });
-
-  const matches = new MatchService({
-    repository: opts.teamRepository ?? new KurrentTeamRepository(fastify.kurrentDb),
-    waitForRevision: (teamId, revision) => fastify.projection.waitForRevision(teamId, revision),
-    readModels: fastify.readModels,
-    appointmentFiles: new AppointmentFiles(fileStore),
+    log: fastify.log,
+  };
+  const teams = new TeamService({
+    ...teamData,
+    overview: fastify.readModels,
+    files: new TeamFiles(fileStore),
+    activateTeam: (trainerId, teamId) => settings.activate(trainerId, teamId),
   });
 
   await fastify.register(rateLimit, { global: false });
@@ -111,44 +105,11 @@ async function app(fastify: FastifyInstance, opts: AppOptions) {
     overview: fastify.readModels,
     projection: fastify.projection,
   });
-  await fastify.register(squadRoutes, {
-    prefix: API_PREFIX,
-    squad,
-    projection: fastify.projection,
-  });
-  await fastify.register(matchRoutes, {
-    prefix: API_PREFIX,
-    matches,
-    projection: fastify.projection,
-  });
-  const trainings = new TrainingService({
-    repository: opts.teamRepository ?? new KurrentTeamRepository(fastify.kurrentDb),
-    waitForRevision: (teamId, revision) => fastify.projection.waitForRevision(teamId, revision),
-    readModels: fastify.readModels,
-    appointmentFiles: new AppointmentFiles(fileStore),
-  });
-  await fastify.register(trainingRoutes, {
-    prefix: API_PREFIX,
-    trainings,
-    projection: fastify.projection,
-  });
-  const statistics = new StatisticsService({
-    readModels: fastify.readModels,
-    playerFiles: new PlayerFiles(fileStore),
-  });
-  await fastify.register(statisticsRoutes, {
-    prefix: API_PREFIX,
-    statistics,
-  });
-  const csv = new CsvService({
-    readModels: fastify.readModels,
-    playerFiles: new PlayerFiles(fileStore),
-    appointmentFiles: new AppointmentFiles(fileStore),
-  });
-  await fastify.register(csvRoutes, {
-    prefix: API_PREFIX,
-    csv,
-  });
+  await fastify.register(squadRoutes, { prefix: API_PREFIX, squad: new SquadService(teamData) });
+  await fastify.register(matchRoutes, { prefix: API_PREFIX, matches: new MatchService(teamData) });
+  await fastify.register(trainingRoutes, { prefix: API_PREFIX, trainings: new TrainingService(teamData) });
+  await fastify.register(statisticsRoutes, { prefix: API_PREFIX, statistics: new StatisticsService(teamData) });
+  await fastify.register(csvRoutes, { prefix: API_PREFIX, csv: new CsvService(teamData) });
 }
 
 export default fp(app, { name: 'kaderblick-app', dependencies: ['kaderblick-config'] });

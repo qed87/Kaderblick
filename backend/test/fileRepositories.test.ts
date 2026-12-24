@@ -42,12 +42,13 @@ describe('PlayerFiles', () => {
     const missing = (await new PlayerFiles(store).readProfile(PLAYER))._unsafeUnwrap();
     assert.equal(missing, null);
     assert.deepEqual(profileOrDeletedPlayer(missing), {
+      profileStatus: 'deleted',
       firstName: '',
       lastName: 'Gelöschter Spieler',
       birthDate: null,
       strongFoot: null,
     });
-    assert.deepEqual(profileOrDeletedPlayer(profile), profile);
+    assert.deepEqual(profileOrDeletedPlayer(profile), { profileStatus: 'ok', ...profile });
   });
 
   for (const [label, content] of [

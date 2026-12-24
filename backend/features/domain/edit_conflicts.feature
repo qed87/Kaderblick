@@ -88,6 +88,7 @@ Feature: Edit conflicts
         | grade            | null       | 2            | 2.5      |
         | fairness         | null       | 1            | 2        |
         | attributes.duels | null       | 4            | 5        |
+        | attributes.duels | 3          | 4            | null     |
         | goals            | 0          | 1            | 2        |
         | assists          | 0          | 1            | 2        |
         | saves            | 0          | 1            | 2        |

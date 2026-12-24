@@ -42,6 +42,11 @@ Given('team 1 has the squad {string}', async function (this: KaderblickWorld, pl
   }
 });
 
+Given('the profile of {string} was imported without a date of birth', async function (this: KaderblickWorld, name: string) {
+  const profile = { firstName: 'Test', lastName: name, birthDate: null, strongFoot: null };
+  (await new PlayerFiles(this.files).writeProfile(this.team.playerId(name), profile))._unsafeUnwrap();
+});
+
 Given('the profile of {string} is damaged', async function (this: KaderblickWorld, name: string) {
   (await this.files.write(['player', this.team.playerId(name), 'profile.json'], '{ damaged'))._unsafeUnwrap();
 });
@@ -88,14 +93,15 @@ When('the trainer marks all players as present in the training {string}', async 
 When(
   /^the trainer writes the notes "([^"]+)" for the (match|training) "([^"]+)"$/,
   async function (this: KaderblickWorld, notes: string, kind: string, name: string) {
-    await this.request('PUT', `${appointmentUrl(this, kind, name)}/notes`, { notes });
+    await this.request('PATCH', appointmentUrl(this, kind, name), { field: 'notes', value: notes, previous: null });
   },
 );
 
 Given(
   'the trainer has written the comment {string} about {string} in the match {string}',
   async function (this: KaderblickWorld, comment: string, player: string, name: string) {
-    const response = await this.request('PUT', `${ratingUrl(this, 'match', name, player)}/comment`, { comment });
+    const change = { field: 'comment', value: comment, previous: null };
+    const response = await this.request('PATCH', ratingUrl(this, 'match', name, player), change);
     assert.equal(response.statusCode, 200);
   },
 );
@@ -103,9 +109,65 @@ Given(
 When(
   /^the trainer writes the comment "([^"]+)" about "([^"]+)" in the (match|training) "([^"]+)"$/,
   async function (this: KaderblickWorld, comment: string, player: string, kind: string, name: string) {
-    await this.request('PUT', `${ratingUrl(this, kind, name, player)}/comment`, { comment });
+    await this.request('PATCH', ratingUrl(this, kind, name, player), { field: 'comment', value: comment, previous: null });
   },
 );
+
+Given(/^the player "([^"]+)" is inactive$/, async function (this: KaderblickWorld, player: string) {
+  await changeTeam(this, (team) => team.deactivatePlayer(this.team.playerId(player)));
+});
+
+/** Ein Feld der Bewertung mit JSON-Werten; als Vorbedingung („has …“) mit erwartetem Erfolg. */
+const CHANGE_RATING =
+  /^the trainer (changes|has changed) the rating field "([^"]+)" of "([^"]+)" in the (match|training) "([^"]+)" from (.+?) to (.+)$/;
+When(
+  CHANGE_RATING,
+  async function (
+    this: KaderblickWorld,
+    tense: string,
+    field: string,
+    player: string,
+    kind: string,
+    name: string,
+    previous: string,
+    value: string,
+  ) {
+    const change = { field, previous: JSON.parse(previous) as unknown, value: JSON.parse(value) as unknown };
+    const response = await this.request('PATCH', ratingUrl(this, kind, name, player), change);
+    if (tense === 'has changed') assert.equal(response.statusCode, 200);
+  },
+);
+
+When(
+  /^the trainer (changes|has changed) the notes of the (match|training) "([^"]+)" from (.+?) to (.+)$/,
+  async function (this: KaderblickWorld, tense: string, kind: string, name: string, previous: string, value: string) {
+    const change = { field: 'notes', previous: JSON.parse(previous) as unknown, value: JSON.parse(value) as unknown };
+    const response = await this.request('PATCH', appointmentUrl(this, kind, name), change);
+    if (tense === 'has changed') assert.equal(response.statusCode, 200);
+  },
+);
+
+When(/^the trainer opens the (match|training) "([^"]+)"$/, async function (this: KaderblickWorld, kind: string, name: string) {
+  await this.request('GET', appointmentUrl(this, kind, name));
+});
+
+When(/^the trainer sends the new (match|training) (.+)$/, async function (this: KaderblickWorld, kind: string, body: string) {
+  await this.request('POST', `${TEAM_URL}/${kind === 'match' ? 'matches' : 'trainings'}`, JSON.parse(body) as unknown);
+});
+
+When('the trainer opens the new appointment', async function (this: KaderblickWorld) {
+  const { location } = this.response.headers;
+  assert.ok(typeof location === 'string');
+  await this.request('GET', location);
+});
+
+When('the trainer lists the trainings', async function (this: KaderblickWorld) {
+  await this.request('GET', `${TEAM_URL}/trainings`);
+});
+
+Then('the training dates are {string}', function (this: KaderblickWorld, dates: string) {
+  assert.deepEqual(this.response.json<{ date: string }[]>().map((training) => training.date), names(dates));
+});
 
 /** Der Termin wird bewusst unter der Adresse der anderen Art (`requested`) angesprochen. */
 When(
@@ -120,16 +182,20 @@ When(
         await this.request('PATCH', url, { field: 'date', value: '2026-12-01', previous: actual === 'match' ? '2026-09-01' : '2026-09-02' });
         break;
       case 'write notes for':
-        await this.request('PUT', `${url}/notes`, { notes: 'Wrong address' });
+        await this.request('PATCH', url, { field: 'notes', value: 'Wrong address', previous: null });
         break;
       default:
-        await this.request('PUT', `${ratingUrl(this, requested, name, 'Anna')}/comment`, { comment: 'Wrong address' });
+        await this.request('PATCH', ratingUrl(this, requested, name, 'Anna'), { field: 'comment', value: 'Wrong address', previous: null });
     }
   },
 );
 
 When('the trainer exports the ratings of team 1', async function (this: KaderblickWorld) {
   await this.request('GET', `${TEAM_URL}/ratings.csv`);
+});
+
+When(/^the trainer exports the ratings of team 1 with (\S+)$/, async function (this: KaderblickWorld, query: string) {
+  await this.request('GET', `${TEAM_URL}/ratings.csv?${query}`);
 });
 
 async function createPlayer(world: KaderblickWorld, changes: Record<string, unknown>): Promise<void> {
@@ -156,14 +222,49 @@ Then(/^(\d+) players? (?:was|were) marked$/, function (this: KaderblickWorld, co
   assert.deepEqual(this.response.json(), { marked: Number(count) });
 });
 
-Then(/^the (?:match|training) "([^"]+)" in the response has notes$/, function (this: KaderblickWorld, name: string) {
-  const appointment = this.response.json<{ appointmentId: string; hasNotes: boolean }>();
-  assert.equal(appointment.appointmentId, this.team.appointmentId(name));
-  assert.equal(appointment.hasNotes, true);
+Then(
+  /^the (?:match|training) "([^"]+)" in the response has the notes "([^"]+)"$/,
+  function (this: KaderblickWorld, name: string, notes: string) {
+    const appointment = this.response.json<{ appointmentId: string; hasNotes: boolean; notes: string | null }>();
+    assert.equal(appointment.appointmentId, this.team.appointmentId(name));
+    assert.deepEqual([appointment.hasNotes, appointment.notes], [true, notes]);
+  },
+);
+
+type Rating = Record<string, unknown> & { playerId: string; lastName: string };
+
+Then(
+  'the response is the rating of {string} with the comment {string}',
+  function (this: KaderblickWorld, player: string, comment: string) {
+    const rating = this.response.json<Rating>();
+    assert.deepEqual([rating.playerId, rating.lastName, rating.comment], [this.team.playerId(player), player, comment]);
+  },
+);
+
+Then(/^the field "([^"]+)" of the rating in the response is (.+)$/, function (this: KaderblickWorld, field: string, value: string) {
+  const rating = this.response.json<Rating>();
+  const actual = field.split('.').reduce<unknown>((found, key) => (found as Record<string, unknown>)[key], rating);
+  assert.deepEqual(actual, JSON.parse(value));
 });
 
-Then('the response is the rating of {string}', function (this: KaderblickWorld, player: string) {
-  assert.equal(this.response.json<{ playerId: string }>().playerId, this.team.playerId(player));
+Then('the ratings are listed for {string}', function (this: KaderblickWorld, players: string) {
+  const { ratings } = this.response.json<{ ratings: Rating[] }>();
+  assert.deepEqual(ratings.map((rating) => rating.lastName), names(players));
+});
+
+Then(/^the (match|training) "([^"]+)" has no notes$/, async function (this: KaderblickWorld, kind: string, name: string) {
+  const { hasNotes, notes } = (await this.request('GET', appointmentUrl(this, kind, name))).json<{ hasNotes: boolean; notes: null }>();
+  assert.deepEqual({ hasNotes, notes }, { hasNotes: false, notes: null });
+  assert.equal((await new AppointmentFiles(this.files).readNotes(TEAM, this.team.appointmentId(name)))._unsafeUnwrap(), '');
+});
+
+Then('the download is named {string}', function (this: KaderblickWorld, filename: string) {
+  const header = String(this.response.headers['content-disposition']);
+  assert.equal(decodeURIComponent(header.split("filename*=UTF-8''")[1] ?? ''), filename);
+});
+
+Then('the exported lines are:', function (this: KaderblickWorld, lines: string) {
+  assert.equal(this.response.body, `\uFEFF${lines.split('\n').join('\r\n')}\r\n`);
 });
 
 Then(/^the (match|training) "([^"]+)" is unchanged$/, async function (this: KaderblickWorld, kind: string, name: string) {
@@ -190,9 +291,13 @@ Then('the exported comments are:', function (this: KaderblickWorld, table: DataT
 });
 
 Then('the participation of {string} is {int} percent', function (this: KaderblickWorld, player: string, percent: number) {
-  const { players } = this.response.json<{ players: { playerId: string; participationPercent: number | null }[] }>();
+  const { players } = this.response.json<{ players: { playerId: string; training: { participationPercent: number | null } }[] }>();
   const found = players.find((entry) => entry.playerId === this.team.playerId(player));
-  assert.equal(found?.participationPercent, percent);
+  assert.equal(found?.training.participationPercent, percent);
+});
+
+Then('the profile statuses in the squad are {string}', function (this: KaderblickWorld, expected: string) {
+  assert.deepEqual(this.response.json<{ profileStatus: string }[]>().map((player) => player.profileStatus), names(expected));
 });
 
 Then('the last names in the squad are {string}', function (this: KaderblickWorld, expected: string) {

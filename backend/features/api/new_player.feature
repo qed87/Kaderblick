@@ -22,9 +22,20 @@ Feature: Creating a new player
       When the trainer creates a player for team 1 without a date of birth
       Then the response is an error "ValidationError" with status 400
 
+    Scenario: A date of birth in the future is rejected
+      When the trainer creates a player for team 1 with the date of birth "2999-01-01"
+      Then the response is an error "ValidationError" with status 400
+
     Scenario: A name with more than 50 characters is rejected
       When the trainer creates a player for team 1 with a last name of 51 characters
       Then the response is an error "ValidationError" with status 400
+
+    Scenario: An imported player without a date of birth stays readable
+      Given team 1 has the squad "Anna"
+      And the profile of "Anna" was imported without a date of birth
+      When the trainer lists the squad of team 1
+      Then the last names in the squad are "Anna"
+      And the profile statuses in the squad are "ok"
 
   Rule: A damaged profile does not hide the rest of the squad
 
@@ -33,4 +44,14 @@ Feature: Creating a new player
       And the profile of "Ben" is damaged
       When the trainer lists the squad of team 1
       Then the response status is 200
-      And the last names in the squad are "Anna, Gelöschter Spieler"
+      And the last names in the squad are "Anna, Profil nicht lesbar"
+      And the profile statuses in the squad are "ok, unreadable"
+
+    Scenario: A player with a damaged profile can still be rated
+      Given team 1 has the squad "Ben"
+      And team 1 has the training "Tuesday" on 2026-09-02
+      And the profile of "Ben" is damaged
+      When the trainer changes the rating field "attendance" of "Ben" in the training "Tuesday" from null to "present"
+      Then the response status is 200
+      And the field "lastName" of the rating in the response is "Profil nicht lesbar"
+      And the field "profileStatus" of the rating in the response is "unreadable"

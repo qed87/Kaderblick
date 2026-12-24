@@ -79,7 +79,7 @@ Die App gliedert sich in fünf Reiter: `Kader`, `Termine`, `Auswertungen`, `Team
 | Wappen im Frontend zuschneiden | Das Frontend schneidet das Wappen zu und schickt Original und Zuschnitt als JPEG (max. 5 MB je Bild). Das Backend prüft nur Typ und Größe und braucht keine Bildbibliothek. |
 | Aktives Team pro Trainer | Das aktive Team wird pro Trainer im Backend gespeichert und gilt auf allen Endgeräten des Trainers. |
 | Aktualität im Frontend | Schreibende Endpunkte antworten erst, wenn die Read-Models die neue Revision verarbeitet haben (höchstens 2 Sekunden). Änderungen anderer Trainer erkennt das Frontend per Polling (Ansichtswechsel, Fenster im Vordergrund, alle 30 Sekunden) mit der Team-Revision als `ETag`. Hat ein anderer Trainer ein Feld inzwischen geändert, wird das Speichern dieses Feldes mit `409 EditConflict` abgelehnt. Kein Push (Details siehe [7](#7-gemeinsamer-datenstand)). |
-| Geburtsdatum Pflicht | Ein neuer Spieler braucht Vorname, Name und Geburtsdatum. So lassen sich gleichnamige Spieler unterscheiden. |
+| Geburtsdatum Pflicht | Ein neuer Spieler braucht Vorname, Name und Geburtsdatum. So lassen sich gleichnamige Spieler unterscheiden. Nur beim Import darf es fehlen ([8.3.2](#832-zuordnung-der-felder)); das Profil speichert dann `birthDate: null`. |
 | Spieler endgültig löschen | Nur durch den Betreiber auf Anfrage (DSGVO), nicht in der App. Trainer entfernen Spieler aus dem Kader; Spieler ohne Team löscht der tägliche Aufräumjob. |
 | Kader übernehmen | Spieler eines anderen Teams lassen sich gesammelt übernehmen, mit Rückennummer und Position, ohne Bewertungen. Das Profil wird über die `playerId` geteilt, nicht kopiert. |
 | Termine ohne Uhrzeit | Termine (Spieltage und Trainings) haben nur ein Datum. |
@@ -205,6 +205,7 @@ Der Dialog **Spieler bearbeiten** hat zwei Bereiche:
 
 - Jedes Feld wird sofort gespeichert (siehe „Speichern je Feld“ und „Bearbeitungskonflikt“). Ein vorhandenes Foto lässt sich entfernen, eine Rückennummer löschen. Eine Position lässt sich ändern und entfernen (`removePosition`); der Spieler steht dann unter „Ohne Position“. **Schließen** beendet den Dialog.
 - **Profiländerungen:** Der Service schreibt den geänderten Wert in die Profildatei und danach `PlayerProfileChanged` in jedes Team, in dessen Kader der Spieler ist (siehe [5.3.2](#532-kader)).
+- **Beschädigtes Profil:** Bei `profileStatus` `unreadable` weist der Dialog darauf hin und verlangt Vorname, Name, Geburtsdatum und starken Fuß gemeinsam neu. Gespeichert werden sie in einem Schritt (`PUT /players/{playerId}`). Einzelne Profilfelder zu ändern lehnt das Backend mit `409 ProfileUnreadable` ab, damit kein unvollständiges Profil entsteht.
 - **Kaderänderungen:** Der Service ruft die passende Geschäftsmethode auf (`assignShirtNumber`, `removeShirtNumber`, `changePosition`, `removePosition`, `deactivatePlayer`, `reactivatePlayer`) und speichert das Event.
 - **Inaktiv setzen:** Der Dialog weist darauf hin, dass für inaktive Spieler keine Bewertungen erfasst werden können und bereits erfasste erhalten bleiben.
 - Antwort je Feld: `200` mit dem aktualisierten Kaderspieler.
@@ -323,7 +324,7 @@ Termindaten wie in der Liste, dazu die Notiz und der Button **Bearbeiten** (Term
 | Einsatz | Startelf, Eingewechselt, Nicht dabei |
 | Leistungsnote | 1–6 in halben Schritten, leer möglich |
 | Fairness | 1–6, leer möglich |
-| Eigenschaften | je 0–5 Sterne: Einsatz & Laufbereitschaft, Technik, Spielverständnis, Zweikampf, Teamgeist |
+| Eigenschaften | je 0–5 Sterne, leer möglich: Einsatz & Laufbereitschaft, Technik, Spielverständnis, Zweikampf, Teamgeist. 0 Sterne sind eine Bewertung und zählen im Durchschnitt, leer heißt nicht bewertet. |
 | Tore, Vorlagen, Paraden | ganze Zahl ≥ 0 mit Plus- und Minus-Buttons |
 | Karten | Gelb, Gelb-Rot, Rot je als Schalter |
 | Kommentar | Freitext bis 2000 Zeichen |
@@ -335,7 +336,7 @@ Termindaten wie in der Liste, dazu die Notiz und der Button **Bearbeiten** (Term
 | Anwesenheit | Anwesend, Verspätet, Entschuldigt, Unentschuldigt |
 | Leistungsnote | 1–6 in halben Schritten, leer möglich |
 | Fairness | 1–6, leer möglich |
-| Eigenschaften | je 0–5 Sterne wie beim Spieltag |
+| Eigenschaften | je 0–5 Sterne, leer möglich, wie beim Spieltag |
 | Kommentar | Freitext bis 2000 Zeichen |
 
 Verhalten in beiden Dialogen:
@@ -642,7 +643,7 @@ Spieltage und Trainings stehen in derselben Datei; die Spalte **Art** unterschei
 
 - Zählt die Leistung nicht (Nicht dabei, Entschuldigt, Unentschuldigt), bleiben alle Leistungswerte leer. Nicht erfasste Einzelwerte bleiben ebenfalls leer.
 - Tore Team und Tore Gegner stehen als Zahlen, damit Excel damit rechnen kann; ohne erfasstes Ergebnis bleiben beide leer. Schwerpunkte stehen als Liste, durch Komma getrennt (z. B. `Technik, Taktik`).
-- Gelöschte Spieler erscheinen als Vorname leer, Name „Gelöschter Spieler“, ohne Kommentar.
+- Gelöschte Spieler erscheinen als Vorname leer, Name „Gelöschter Spieler“, ohne Kommentar. Spieler mit beschädigtem Profil erscheinen als Name „Profil nicht lesbar“, ihr Kommentar bleibt erhalten.
 
 **Format**
 
@@ -912,6 +913,7 @@ Diese Methoden gelten für Spiel- und Trainingsbewertungen gleichermaßen. Alle 
 | `gradeFairness(appointmentId, playerId, grade)` | `FairnessGraded { grade }` | 1, 3–6, 8 |
 | `withdrawFairnessGrade(appointmentId, playerId)` | `FairnessGradeWithdrawn {}` | 1, 3–6 |
 | `rateAttribute(appointmentId, playerId, attribute, stars)` | `AttributeRated { attribute, stars }` | 1, 3–6, 8 |
+| `withdrawAttribute(appointmentId, playerId, attribute)` | `AttributeRatingWithdrawn { attribute }` | 1, 3–6 |
 | `writeRatingComment(appointmentId, playerId)` | `RatingCommentWritten {}` (Text als Datei) | 1, 3, 5 |
 | `removeRatingComment(appointmentId, playerId)` | `RatingCommentRemoved {}` | 1, 3, 5 |
 | `resetRating(appointmentId, playerId)` | `RatingReset {}` (zurück auf „nicht erfasst“, Werte verfallen, Kommentar bleibt) | 1, 3, 5 |
@@ -960,7 +962,7 @@ Methoden, die ein bestehendes Feld ändern, nehmen zusätzlich `previous`, den z
 | `CardAlreadyShown` / `CardNotShown` | Karte wurde bereits gezeigt bzw. nicht gezeigt. | `422` |
 | `EditConflict` | Ein anderer Trainer hat das Feld geändert, seit der Trainer es zuletzt gesehen hat (`previous`); enthält das Feld und `currentValue`. | `409` |
 
-Dazu kommen die Fehler aus Repository und Service: `TeamNotFound` (`404`), `ConcurrencyConflict` (`409`), `EditConflict` (`409`, bei Feldern aus Dateien), `DuplicateTeam` (`409`) und `LastTeam` (`422`).
+Dazu kommen die Fehler aus Repository und Service: `TeamNotFound` (`404`), `PlayerNotFound` (`404`, beim Hinzufügen eines Spielers ohne Profil), `ConcurrencyConflict` (`409`), `EditConflict` (`409`, bei Feldern aus Dateien), `DuplicateTeam` (`409`) und `LastTeam` (`422`).
 
 ### 5.4 Personenbezogene Daten (DSGVO)
 
@@ -1024,10 +1026,17 @@ Fehlende Dateien sind kein Fehler. Beim Ausliefern gelten diese Standardwerte:
 
 | Fehlende Datei | Standardwert |
 |---|---|
-| `profile.json` | Name „Gelöschter Spieler“, kein Geburtsdatum, kein starker Fuß |
+| `profile.json` | Name „Gelöschter Spieler“, kein Geburtsdatum, kein starker Fuß, `profileStatus` `deleted` |
 | Foto | Platzhalterbild im Frontend |
 | Kommentar, Notiz, Trainerangabe | leer |
 | Wappen | Platzhalterbild im Frontend |
+
+**Beschädigte Profildatei:** Ist `profile.json` vorhanden, aber nicht lesbar (kein gültiges JSON oder ungültige Werte), gilt der Spieler nicht als gelöscht. Sonst könnte ein Trainer ihn aus dem Kader entfernen und dabei seine Bewertungen verlieren.
+
+- Vorname leer, Name „Profil nicht lesbar“, kein Geburtsdatum, kein starker Fuß, `profileStatus` `unreadable`. Alle anderen Spieler werden normal ausgeliefert.
+- Rückennummer, Position, Foto und Bewertungen bleiben sichtbar und änderbar, weil sie nicht in der Profildatei stehen.
+- Protokolliert wird ein Fehler mit der `playerId`, nie der Inhalt der Datei.
+- Repariert wird das Profil durch vollständige Neueingabe ([4.2.3](#423-spieler-bearbeiten)) oder aus einem Backup.
 
 #### 5.4.7 Backups
 
@@ -1105,7 +1114,7 @@ Je Team und Spieler:
 | `position` | TW, AB, MF, ST, AR (Allrounder), optional |
 | `active` | aktiv bzw. inaktiv |
 
-Beim Ausliefern ergänzt das Backend aus dem Profil: Name, Vorname, Geburtsdatum, starker Fuß und ob ein Foto vorhanden ist.
+Beim Ausliefern ergänzt das Backend aus dem Profil: Name, Vorname, Geburtsdatum, starker Fuß, ob ein Foto vorhanden ist und den Zustand des Profils (`profileStatus`: `ok`, `deleted`, `unreadable`, siehe [5.4.6](#546-lesen-bei-fehlenden-daten)).
 
 #### 5.5.6 Termine
 
@@ -1118,6 +1127,7 @@ Je Team und Termin:
 | Spieltag: `matchday`, `opponent`, `venue`, `competition` | Spieltag-Nummer, Gegner, Ort, Wettbewerb |
 | Spieltag: `goalsFor`, `goalsAgainst`, `outcome` | Ergebnis und daraus abgeleitet Sieg, Unentschieden oder Niederlage |
 | Training: `duration`, `topic`, `focus` | Dauer, Thema, Schwerpunkte |
+| Training: `participantCount` | Anzahl Anwesend und Verspätet, für die Teilnahme in der Liste ([4.3.2](#432-trainings)) |
 | `ratedCount` | Anzahl Spieler mit erfasster Bewertung (Erfassungsstand) |
 | `hasNotes` | Notiz vorhanden |
 
@@ -1291,7 +1301,8 @@ Alle Pfade sind relativ zu `/api/v1`. Die genauen Schemas von Anfragen und Antwo
 | `PATCH` | `/teams/{teamId}/squad/{playerId}` | ein Feld: `shirtNumber`, `position`, `active` ([4.2.3](#423-spieler-bearbeiten)) | `200` |
 | `DELETE` | `/teams/{teamId}/squad/{playerId}` | aus dem Kader entfernen ([4.2.4](#424-aus-dem-kader-entfernen)) | `204` |
 | `GET` | `/players?search=&excludeTeamId=` | Spielersuche, ab 2 Zeichen ([4.2.1](#421-spieler-hinzufügen)) | `200` |
-| `PATCH` | `/players/{playerId}` | ein Profilfeld: `firstName`, `lastName`, `birthDate`, `strongFoot` | `200` |
+| `PATCH` | `/players/{playerId}` | ein Profilfeld: `firstName`, `lastName`, `birthDate`, `strongFoot` | `200`, `409` bei beschädigtem Profil |
+| `PUT` | `/players/{playerId}` | beschädigtes Profil vollständig ersetzen: `{ firstName, lastName, birthDate, strongFoot }` ([4.2.3](#423-spieler-bearbeiten)) | `200` |
 | `GET` | `/players/{playerId}/photo?variant=cropped\|original` | Foto | `200 image/jpeg`, `404` ohne Foto |
 | `PUT` | `/players/{playerId}/photo` | Foto hochladen | `200` |
 | `DELETE` | `/players/{playerId}/photo` | Foto entfernen | `204` |

@@ -70,6 +70,7 @@ const examples = [
   { type: 'FairnessGraded', data: { appointmentId, playerId, grade: 2 } },
   { type: 'FairnessGradeWithdrawn', data: { appointmentId, playerId } },
   { type: 'AttributeRated', data: { appointmentId, playerId, attribute: 'gameIntelligence', stars: 4 } },
+  { type: 'AttributeRatingWithdrawn', data: { appointmentId, playerId, attribute: 'gameIntelligence' } },
   { type: 'RatingCommentWritten', data: { appointmentId, playerId } },
   { type: 'RatingCommentRemoved', data: { appointmentId, playerId } },
   { type: 'RatingReset', data: { appointmentId, playerId } },
@@ -90,7 +91,7 @@ describe('teamEventSchema', () => {
   }
 
   it('deckt alle Event-Typen aus 5.3.1 bis 5.3.8 ab', () => {
-    assert.equal(new Set(examples.map((e) => e.type)).size, 52);
+    assert.equal(new Set(examples.map((e) => e.type)).size, 53);
   });
 
   it('lehnt unbekannte Event-Typen ab', () => {

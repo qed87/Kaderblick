@@ -2,6 +2,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { problemDetailsSchema } from '../plugins/errorHandler.ts';
 import { teamIdSchema } from '../schemas/ids.ts';
+import { statisticsResponseSchema } from '../schemas/statistics.ts';
 import type { StatisticsService } from '../services/statisticsService.ts';
 import { replyNotModified, revisionTag, sendTeamError } from './teamResponses.ts';
 
@@ -23,13 +24,13 @@ const statisticsRoutes: FastifyPluginAsyncZod<StatisticsRoutesOptions> = async (
     '/teams/:teamId/statistics',
     {
       schema: {
-        summary: 'Auswertung eines Teams (Schritt 13)',
+        summary: 'Auswertung eines Teams',
         params: teamParamsSchema,
         querystring: z.object({
-          from: z.string().date().optional(),
-          to: z.string().date().optional(),
+          from: z.iso.date().optional(),
+          to: z.iso.date().optional(),
         }),
-        response: { 200: z.object({ teamBalance: z.any(), trainingBalance: z.any(), players: z.any() }), 304: z.null(), ...errors },
+        response: { 200: statisticsResponseSchema, 304: z.null(), ...errors },
       },
     },
     async (request, reply) => {

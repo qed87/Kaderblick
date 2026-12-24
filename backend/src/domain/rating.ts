@@ -26,6 +26,11 @@ export type Performance = {
   attributes: Partial<Record<Attribute, number>>;
 };
 
+/** Ohne diese Eigenschaft: Sie ist danach unbewertet, nicht mit 0 Sternen bewertet (Regel 8). */
+export function withoutAttribute(attributes: Performance['attributes'], attribute: Attribute): Performance['attributes'] {
+  return Object.fromEntries(Object.entries(attributes).filter(([rated]) => rated !== attribute));
+}
+
 /** Zusätzliche Leistungswerte einer Spielbewertung. */
 export type MatchStatistics = { goals: number; assists: number; saves: number; cards: readonly Card[] };
 
@@ -129,6 +134,14 @@ export abstract class Rating {
     return ok(undefined);
   }
 
+  withdrawAttribute(attribute: Attribute): Result<void, DomainError> {
+    return this.requireParticipation().map(() => {
+      if (this.#performance.attributes[attribute] !== undefined) {
+        this.raise({ type: 'AttributeRatingWithdrawn', data: { ...this.ids(), attribute } });
+      }
+    });
+  }
+
   /** Der Kommentar liegt als Datei vor und ist kein Leistungswert; jedes Schreiben ist eine Änderung. */
   writeComment(): Result<void, DomainError> {
     this.raise({ type: 'RatingCommentWritten', data: this.ids() });
@@ -177,6 +190,12 @@ export abstract class Rating {
         this.#performance = {
           ...this.#performance,
           attributes: { ...this.#performance.attributes, [event.data.attribute]: event.data.stars },
+        };
+        break;
+      case 'AttributeRatingWithdrawn':
+        this.#performance = {
+          ...this.#performance,
+          attributes: withoutAttribute(this.#performance.attributes, event.data.attribute),
         };
         break;
       case 'RatingCommentWritten':

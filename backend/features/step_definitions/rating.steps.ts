@@ -142,6 +142,15 @@ When(
 );
 
 When(
+  'the stars of {string} for {string} in {string} are withdrawn',
+  function (this: KaderblickWorld, player: string, attribute: string, appointment: string) {
+    const { appointmentId, playerId } = ids(this.team, player, appointment);
+    const valid = attributeSchema.parse(attribute);
+    this.team.act((team) => team.withdrawAttribute(appointmentId, playerId, valid));
+  },
+);
+
+When(
   '{string} gets {float} stars for {string} in {string}',
   function (this: KaderblickWorld, player: string, stars: number, attribute: string, appointment: string) {
     const { appointmentId, playerId } = ids(this.team, player, appointment);
