@@ -1,0 +1,180 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    # Release: git tag v1.2.0 && git push origin v1.2.0
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+# Ein neuer Push auf denselben Branch bricht den laufenden Durchgang ab, auf main läuft jeder zu Ende.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    working-directory: backend
+
+jobs:
+  checks:
+    name: Lint, Typen, Tests, Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: backend/package.json
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+      # Jede Prüfung läuft auch dann, wenn eine andere fehlschlägt: So zeigt ein Durchgang alle Fehler.
+      - name: Lint
+        run: npm run lint
+      - name: Typprüfung
+        if: ${{ !cancelled() }}
+        run: npm run typecheck
+      - name: Unit-Tests
+        if: ${{ !cancelled() }}
+        run: npm run test:unit
+      - name: Features
+        if: ${{ !cancelled() }}
+        run: npm run test:features
+      - name: Build
+        if: ${{ !cancelled() }}
+        run: npm run build
+
+  integration:
+    name: Integrationstests mit KurrentDB
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      kurrentdb:
+        # Dieselbe Version und Konfiguration wie in backend/compose.dev.yaml.
+        image: kurrentplatform/kurrentdb:26.0.3
+        env:
+          KURRENTDB_INSECURE: 'true'
+          KURRENTDB_RUN_PROJECTIONS: None
+        ports:
+          - 2113:2113
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: backend/package.json
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+      - name: Auf KurrentDB warten
+        run: curl --fail --silent --show-error --retry 30 --retry-delay 2 --retry-all-errors http://localhost:2113/health/live
+      - name: Integrationstests
+        run: npm run test:integration
+        env:
+          KADERBLICK_KURRENTDB_URL: kurrentdb://localhost:2113?tls=false
+
+  image:
+    name: Docker-Image
+    needs: [checks, integration]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    services:
+      kurrentdb:
+        image: kurrentplatform/kurrentdb:26.0.3
+        env:
+          KURRENTDB_INSECURE: 'true'
+          KURRENTDB_RUN_PROJECTIONS: None
+        ports:
+          - 2113:2113
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # Für die Version werden alle Tags gebraucht.
+          persist-credentials: false
+
+      # Version aus dem letzten Tag v<major>.<minor>.<patch>, dahinter der Commit: auf dem Tag 1.2.0+a1b2c3d,
+      # 5 Commits später 1.2.1-dev.5+a1b2c3d, ganz ohne Tag 0.0.0-dev.<commits>+a1b2c3d.
+      - name: Version bestimmen
+        id: version
+        run: |
+          sha=$(git rev-parse --short=7 HEAD)
+          if tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' 2>/dev/null); then
+            base=${tag#v}
+            commits=$(git rev-list --count "$tag..HEAD")
+            if [ "$commits" -eq 0 ]; then
+              version="$base+$sha"
+            else
+              IFS=. read -r major minor patch <<< "${base%%-*}"
+              version="$major.$minor.$((patch + 1))-dev.$commits+$sha"
+            fi
+          else
+            version="0.0.0-dev.$(git rev-list --count HEAD)+$sha"
+          fi
+          echo "Version: $version"
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Image-Tags bestimmen
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository }}/backend
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,prefix=sha-,format=short
+            type=ref,event=branch
+
+      - name: Image bauen
+        uses: docker/build-push-action@v7
+        with:
+          context: backend
+          load: true
+          tags: |
+            kaderblick-backend:ci
+            ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            APP_VERSION=${{ steps.version.outputs.value }}
+
+      # Startet genau das Image, das danach veröffentlicht wird, mit einer erfundenen Konfiguration.
+      - name: Image prüfen
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          echo "{\"Trainer\":{\"ci@example.org\":{\"Name\":\"CI\",\"AccessKey\":\"$(openssl rand -hex 32)\"}}}" > "$RUNNER_TEMP/trainers.json"
+          docker run --detach --name backend --network host \
+            --volume "$RUNNER_TEMP/trainers.json:/config/trainers.json:ro" --volume kaderblick-data:/data \
+            --env KADERBLICK_TRAINERS_FILE=/config/trainers.json \
+            --env KADERBLICK_SESSION_KEY="$(openssl rand -hex 32)" \
+            --env 'KADERBLICK_KURRENTDB_URL=kurrentdb://localhost:2113?tls=false' \
+            --env KADERBLICK_KURRENTDB_HTTP_URL=http://localhost:2113 \
+            kaderblick-backend:ci
+          trap 'docker logs backend' EXIT
+          curl --fail --silent --show-error --retry 30 --retry-delay 2 --retry-all-errors http://localhost:8080/api/v1/health
+          test "$(curl --fail --silent http://localhost:8080/api/v1/version | jq -r .version)" = "$VERSION"
+          docker exec backend sh -c 'test "$(id -un)" = node && touch /data/schreibtest && rm /data/schreibtest'
+
+      - name: An der Container Registry anmelden
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image veröffentlichen
+        if: github.event_name != 'pull_request'
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: echo "$TAGS" | xargs -n 1 docker push
