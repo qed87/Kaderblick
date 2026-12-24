@@ -32,6 +32,7 @@ export function buildRatingsCsv(
   details: Map<string, { ratings: (MatchRatingView | TrainingRatingView)[] }>,
   squad: SquadEntry[],
   profiles: Map<string, { firstName: string; lastName: string }>,
+  comments: Map<string, string>,
   types: ('match' | 'training')[] = ['match', 'training'],
   from?: string,
   to?: string,
@@ -72,13 +73,18 @@ export function buildRatingsCsv(
         'participation' in rating ? rating.participation : 'attendance' in rating ? rating.attendance : '',
         rating.counts ? rating.grade : '',
         rating.counts ? rating.fairness : '',
-        // attributes and stats omitted in this first version for brevity
-        '', '', '', '', '',
+        rating.counts ? rating.attributes?.effort ?? '' : '',
+        rating.counts ? rating.attributes?.technique ?? '' : '',
+        rating.counts ? rating.attributes?.gameIntelligence ?? '' : '',
+        rating.counts ? rating.attributes?.duels ?? '' : '',
+        rating.counts ? rating.attributes?.teamSpirit ?? '' : '',
         'goals' in rating ? rating.goals : '',
         'assists' in rating ? rating.assists : '',
         'saves' in rating ? rating.saves : '',
-        '', '', '',
-        '',
+        'cards' in rating ? (rating.cards?.filter(c => c === 'yellow').length || '') : '',
+        'cards' in rating ? (rating.cards?.filter(c => c === 'yellowRed').length || '') : '',
+        'cards' in rating ? (rating.cards?.filter(c => c === 'red').length || '') : '',
+        rating.hasComment ? (comments.get(rating.playerId) ?? '') : '',
       ];
 
       lines.push(row.map(escapeCsv).join(';'));

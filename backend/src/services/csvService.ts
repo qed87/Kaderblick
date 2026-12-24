@@ -54,7 +54,17 @@ export class CsvService {
       }
     }
 
-    const csv = buildRatingsCsv(appointments, details, team.squad(), profiles, types, from, to);
+    const comments = new Map<string, string>();
+    for (const appointment of appointments) {
+      for (const rating of details.get(appointment.appointmentId)?.ratings ?? []) {
+        if (rating.hasComment) {
+          const comment = await this.#appointmentFiles.readComment(teamId, appointment.appointmentId, rating.playerId);
+          if (comment.isOk() && comment.value) comments.set(rating.playerId, comment.value);
+        }
+      }
+    }
+
+    const csv = buildRatingsCsv(appointments, details, team.squad(), profiles, comments, types, from, to);
     const safeName = summary.name.replace(/[^a-zA-Z0-9_-]/g, '_');
     const filename = `Bewertungen_${safeName}_${summary.season}.csv`;
 
