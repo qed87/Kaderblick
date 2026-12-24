@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Ein neuer Push auf denselben Branch bricht den laufenden Durchgang ab, auf main läuft jeder zu Ende.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    working-directory: backend
+
+jobs:
+  checks:
+    name: Lint, Typen, Tests, Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: backend/package.json
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+      # Jede Prüfung läuft auch dann, wenn eine andere fehlschlägt: So zeigt ein Durchgang alle Fehler.
+      - name: Lint
+        run: npm run lint
+      - name: Typprüfung
+        if: ${{ !cancelled() }}
+        run: npm run typecheck
+      - name: Unit-Tests
+        if: ${{ !cancelled() }}
+        run: npm run test:unit
+      - name: Features
+        if: ${{ !cancelled() }}
+        run: npm run test:features
+      - name: Build
+        if: ${{ !cancelled() }}
+        run: npm run build
+
+  integration:
+    name: Integrationstests mit KurrentDB
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      kurrentdb:
+        # Dieselbe Version und Konfiguration wie in backend/compose.dev.yaml.
+        image: kurrentplatform/kurrentdb:26.0.3
+        env:
+          KURRENTDB_INSECURE: 'true'
+          KURRENTDB_RUN_PROJECTIONS: None
+        ports:
+          - 2113:2113
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: backend/package.json
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+      - name: Auf KurrentDB warten
+        run: curl --fail --silent --show-error --retry 30 --retry-delay 2 --retry-all-errors http://localhost:2113/health/live
+      - name: Integrationstests
+        run: npm run test:integration
+        env:
+          KADERBLICK_KURRENTDB_URL: kurrentdb://localhost:2113?tls=false
