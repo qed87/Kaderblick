@@ -7,7 +7,7 @@ import type { Revision, TeamRepositoryError } from '../repositories/teamReposito
 import type { TeamId } from '../schemas/ids.ts';
 import type { StatisticsResponse } from '../schemas/statistics.ts';
 import type { ServiceLog } from './serviceLog.ts';
-import { readSquadPlayers } from './squadPlayers.ts';
+import { readPlayers } from './squadPlayers.ts';
 
 export type StatisticsServiceError = DomainError | TeamRepositoryError | PlayerFilesError;
 
@@ -36,7 +36,7 @@ export class StatisticsService {
     const team = readModels.activeTeam(teamId);
     if (!team) return err({ type: 'TeamDeleted' });
 
-    const squad = await readSquadPlayers(team.squad(), playerFiles, log);
+    const squad = await readPlayers(team.squad(), playerFiles, log);
     if (squad.isErr()) return err(squad.error);
 
     const playerIds = squad.value.map((player) => player.playerId);

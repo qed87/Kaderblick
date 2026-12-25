@@ -79,27 +79,32 @@ export class PlayerFiles {
     return ok(parsed.data);
   }
 
+  /** Ob es den Spieler noch gibt: Ein beschädigtes Profil zählt, ein fehlendes gehört zu einem gelöschten Spieler. */
+  exists(playerId: PlayerId): ResultAsync<boolean, FileStoreError> {
+    return this.#store.exists(profilePath(playerId));
+  }
+
   /** Eingerückt, damit der Betreiber Profile bei einer Löschanfrage durchsuchen kann (8.4). */
-  writeProfile(playerId: PlayerId, profile: PlayerProfile): ResultAsync<void, PlayerFilesError> {
+  writeProfile(playerId: PlayerId, profile: PlayerProfile): ResultAsync<void, FileStoreError> {
     return this.#store.write(profilePath(playerId), `${JSON.stringify(profile, null, 2)}\n`);
   }
 
-  readPhoto(playerId: PlayerId, variant: ImageVariant): ResultAsync<Buffer | null, PlayerFilesError> {
+  readPhoto(playerId: PlayerId, variant: ImageVariant): ResultAsync<Buffer | null, FileStoreError> {
     return this.#store.read(photoPath(playerId, variant));
   }
 
   /** Der Zuschnitt wird zuletzt geschrieben und zuerst entfernt: Ist er da, ist das Foto vollständig. */
-  hasPhoto(playerId: PlayerId): ResultAsync<boolean, PlayerFilesError> {
+  hasPhoto(playerId: PlayerId): ResultAsync<boolean, FileStoreError> {
     return this.#store.exists(photoPath(playerId, 'cropped'));
   }
 
-  writePhoto(playerId: PlayerId, photo: ImagePair): ResultAsync<void, PlayerFilesError> {
+  writePhoto(playerId: PlayerId, photo: ImagePair): ResultAsync<void, FileStoreError> {
     return this.#store
       .write(photoPath(playerId, 'original'), photo.original)
       .andThen(() => this.#store.write(photoPath(playerId, 'cropped'), photo.cropped));
   }
 
-  removePhoto(playerId: PlayerId): ResultAsync<void, PlayerFilesError> {
+  removePhoto(playerId: PlayerId): ResultAsync<void, FileStoreError> {
     return this.#store
       .remove(photoPath(playerId, 'cropped'))
       .andThen(() => this.#store.remove(photoPath(playerId, 'original')));

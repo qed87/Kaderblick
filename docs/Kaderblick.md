@@ -155,6 +155,8 @@ Der Dialog **Spieler hinzufügen** beginnt mit einem Suchfeld, damit Spieler aus
 **Bestehenden Spieler suchen**
 
 - Ab 2 Zeichen sucht das Backend in Vorname und Name aller Spieler, die im Kader mindestens eines nicht gelöschten Teams sind. Groß- und Kleinschreibung spielen keine Rolle.
+- Auch „Vorname Name“ und „Name Vorname“ werden gefunden. Die Treffer sind nach Name, dann Vorname sortiert.
+- Spieler mit gelöschtem oder beschädigtem Profil erscheinen nicht, weil ihr Name nicht bekannt ist.
 - Spieler, die bereits im Kader des aktiven Teams sind, erscheinen nicht.
 - Jeder Treffer zeigt Foto, Vorname, Name, Geburtsdatum und die Teams, in denen der Spieler ist (Name und Saison).
 - Nach Auswahl eines Treffers werden nur noch Rückennummer und Position abgefragt. **Speichern** fügt den Spieler mit seiner bestehenden `playerId` hinzu; sein Profil wird nicht kopiert.
@@ -192,7 +194,7 @@ Zum Saisonwechsel lässt sich der Kader eines anderen Teams ganz oder teilweise 
 2. Nach Auswahl eines Teams erscheint dessen Kader mit Kontrollkästchen. Aktive Spieler sind vorausgewählt, inaktive nicht. Spieler, die bereits im aktiven Team sind, sind ausgegraut mit dem Hinweis „bereits im Kader“.
 3. **Übernehmen** fügt die ausgewählten Spieler dem aktiven Team hinzu, jeweils mit Rückennummer und Position aus dem Quellteam und als aktive Spieler. Bewertungen werden nicht übernommen.
 
-Im Backend lädt der Service das aktive Team, ruft für jeden ausgewählten Spieler `addPlayer(...)` auf und speichert alle Events in einem Schreibvorgang. Das Quellteam bleibt unverändert. Spieler, die inzwischen bereits im Kader sind, werden übersprungen. Die Antwort nennt die Anzahl der hinzugefügten Spieler.
+Im Backend lädt der Service das aktive Team, ruft für jeden ausgewählten Spieler `addPlayer(...)` auf und speichert alle Events in einem Schreibvorgang. Das Quellteam bleibt unverändert. Spieler, die inzwischen bereits im Kader sind oder deren Profil gelöscht wurde, werden übersprungen. Ist ein Spieler nicht im Kader des Quellteams, wird nichts übernommen (`404 PlayerNotInSquad`); ist das Quellteam gelöscht, lautet die Antwort `404 TeamNotFound`. Die Antwort nennt die Anzahl der hinzugefügten Spieler.
 
 #### 4.2.3 Spieler bearbeiten
 
@@ -204,8 +206,8 @@ Der Dialog **Spieler bearbeiten** hat zwei Bereiche:
 | Kader | Rückennummer, Position, Aktiv | nur das aktive Team |
 
 - Jedes Feld wird sofort gespeichert (siehe „Speichern je Feld“ und „Bearbeitungskonflikt“). Ein vorhandenes Foto lässt sich entfernen, eine Rückennummer löschen. Eine Position lässt sich ändern und entfernen (`removePosition`); der Spieler steht dann unter „Ohne Position“. **Schließen** beendet den Dialog.
-- **Profiländerungen:** Der Service schreibt den geänderten Wert in die Profildatei und danach `PlayerProfileChanged` in jedes Team, in dessen Kader der Spieler ist (siehe [5.3.2](#532-kader)).
-- **Beschädigtes Profil:** Bei `profileStatus` `unreadable` weist der Dialog darauf hin und verlangt Vorname, Name, Geburtsdatum und starken Fuß gemeinsam neu. Gespeichert werden sie in einem Schritt (`PUT /players/{playerId}`). Einzelne Profilfelder zu ändern lehnt das Backend mit `409 ProfileUnreadable` ab, damit kein unvollständiges Profil entsteht.
+- **Profiländerungen:** Der Service schreibt den geänderten Wert in die Profildatei und danach `PlayerProfileChanged` in jedes Team, in dessen Kader der Spieler ist (siehe [5.3.2](#532-kader)). Scheitert das Event in einem Team, gilt die Änderung trotzdem: Der Fehler wird protokolliert (nur mit IDs), die übrigen Teams bekommen ihr Event.
+- **Beschädigtes Profil:** Bei `profileStatus` `unreadable` weist der Dialog darauf hin und verlangt Vorname, Name, Geburtsdatum und starken Fuß gemeinsam neu. Gespeichert werden sie in einem Schritt (`PUT /players/{playerId}`). Einzelne Profilfelder zu ändern lehnt das Backend mit `409 ProfileUnreadable` ab, damit kein unvollständiges Profil entsteht. Hat ein anderer Trainer das Profil inzwischen repariert, antwortet `PUT` mit `409 EditConflict` (Feld `profileStatus`); das Frontend lädt dann den Kader neu.
 - **Kaderänderungen:** Der Service ruft die passende Geschäftsmethode auf (`assignShirtNumber`, `removeShirtNumber`, `changePosition`, `removePosition`, `deactivatePlayer`, `reactivatePlayer`) und speichert das Event.
 - **Inaktiv setzen:** Der Dialog weist darauf hin, dass für inaktive Spieler keine Bewertungen erfasst werden können und bereits erfasste erhalten bleiben.
 - Antwort je Feld: `200` mit dem aktualisierten Kaderspieler.
@@ -962,7 +964,7 @@ Methoden, die ein bestehendes Feld ändern, nehmen zusätzlich `previous`, den z
 | `CardAlreadyShown` / `CardNotShown` | Karte wurde bereits gezeigt bzw. nicht gezeigt. | `422` |
 | `EditConflict` | Ein anderer Trainer hat das Feld geändert, seit der Trainer es zuletzt gesehen hat (`previous`); enthält das Feld und `currentValue`. | `409` |
 
-Dazu kommen die Fehler aus Repository und Service: `TeamNotFound` (`404`), `PlayerNotFound` (`404`, beim Hinzufügen eines Spielers ohne Profil), `ConcurrencyConflict` (`409`), `EditConflict` (`409`, bei Feldern aus Dateien), `DuplicateTeam` (`409`) und `LastTeam` (`422`).
+Dazu kommen die Fehler aus Repository und Service: `TeamNotFound` (`404`), `PlayerNotFound` (`404`, bei einem Spieler ohne Profil), `ProfileUnreadable` (`409`), `PhotoNotFound` (`404`), `ConcurrencyConflict` (`409`), `EditConflict` (`409`, bei Feldern aus Dateien), `DuplicateTeam` (`409`) und `LastTeam` (`422`).
 
 ### 5.4 Personenbezogene Daten (DSGVO)
 
@@ -976,7 +978,7 @@ Dazu kommen die Fehler aus Repository und Service: `TeamNotFound` (`404`), `Play
 | Trainerangabe eines Teams | Trainer |
 | E-Mail (Trainer-Id) und Name in der Trainer-Konfiguration | Trainer |
 
-Diese Daten stehen nie in Events, Read-Models oder Logs. Events, Read-Models und Logs enthalten nur IDs (`playerId`, `teamId`, Termin-IDs). Die Trainer-Id wird nicht in Events geschrieben.
+Diese Daten stehen nie in Events, Read-Models oder Logs. Events, Read-Models und Logs enthalten nur IDs (`playerId`, `teamId`, Termin-IDs). Die Trainer-Id wird nicht in Events geschrieben. Anfragen werden ohne ihre URL-Parameter protokolliert, weil die Spielersuche dort Namen enthält.
 
 #### 5.4.2 Ablage
 
@@ -1005,6 +1007,7 @@ Das Wappen ist nicht personenbezogen, wird aber ebenfalls auf dem Dateisystem ab
 
 - **Anlegen oder Ändern:** erst die Datei schreiben, dann das Event. Schlägt das Event fehl, bleibt höchstens eine verwaiste Datei zurück, aber nie ein Event, das auf fehlenden Inhalt verweist.
 - **Entfernen:** erst das Event schreiben, dann die Datei löschen. Schlägt das Löschen fehl, wird es protokolliert (nur mit IDs) und vom nächsten Aufräumjob nachgeholt.
+- **Ausnahme Spielerfoto:** Hier wird erst die Datei gelöscht, dann `PlayerProfileChanged` geschrieben. Ob es ein Foto gibt, sagt nur die Datei; käme das Event zuerst, könnte ein anderer Trainer das alte Foto noch einmal laden und behielte es.
 
 #### 5.4.4 Löschen
 
@@ -1201,6 +1204,7 @@ Bilder werden nicht per `PATCH`, sondern über eigene Endpunkte hochgeladen (`PU
 - Die Team-Liste (`GET /teams`) und die Spielersuche liefern als `ETag` die zuletzt verarbeitete Position aller Team-Events.
 - Der `ETag` wird als HTTP-Header in Anführungszeichen übertragen, z. B. `ETag: "42"`. Das Backend setzt ihn aus der Revision bzw. Position der Projektion, nicht aus einem Hash des Bodys.
 - Alle Antworten unter `/api/v1` tragen `Cache-Control: no-store`. Der Browser speichert dadurch keine Antworten (keine personenbezogenen Daten im Browser-Cache, z. B. auf gemeinsam genutzten Geräten) und schickt kein eigenes `If-None-Match`. Das Frontend merkt sich je Ansicht den letzten `ETag` und die zugehörigen Daten im Speicher und schickt `If-None-Match` selbst; einen `304` sieht es so direkt.
+- Endpunkte unter `/players/{playerId}` betreffen mehrere Teams und liefern deshalb keinen `ETag`.
 - Schreibende Endpunkte warten, bis die Read-Models die geschriebene Revision verarbeitet haben (höchstens 2 Sekunden), und liefern die neue Revision als `ETag`. Läuft die Wartezeit ab, enthält die Antwort zusätzlich den Header `X-Projection-Pending: true` (siehe [7.1](#71-eigene-änderungen-sofort-sehen)).
 
 #### 6.1.5 Fehlerformat
@@ -1248,8 +1252,8 @@ Fehlerantworten enthalten nie personenbezogene Daten, Stacktraces oder interne D
 | `304` | Unverändert (`If-None-Match`) |
 | `400` | `ValidationError`: Eingabe entspricht nicht dem Schema |
 | `401` | `Unauthenticated`: keine gültige Sitzung bzw. falscher Zugangsschlüssel |
-| `404` | Ressource existiert nicht oder ist gelöscht (`TeamNotFound`, `TeamDeleted`, `CrestNotFound`, `PlayerNotInSquad`, `AppointmentNotFound`, …) |
-| `409` | Konflikt (`EditConflict`, `ConcurrencyConflict`, `DuplicateTeam`, `PlayerAlreadyInSquad`, `IdAlreadyUsed`) |
+| `404` | Ressource existiert nicht oder ist gelöscht (`TeamNotFound`, `TeamDeleted`, `CrestNotFound`, `PhotoNotFound`, `PlayerNotFound`, `PlayerNotInSquad`, `AppointmentNotFound`, …) |
+| `409` | Konflikt (`EditConflict`, `ConcurrencyConflict`, `DuplicateTeam`, `PlayerAlreadyInSquad`, `ProfileUnreadable`, `IdAlreadyUsed`) |
 | `413` | Bild größer als 5 MB |
 | `415` | Bild ist kein JPEG |
 | `422` | Fachlich unzulässig (`InvalidName`, `InvalidSeason`, `PlayerInactive`, `NotParticipating`, `InvalidValue`, `CardAlreadyShown`, `CardNotShown`, `LastTeam`) |
@@ -1303,7 +1307,7 @@ Alle Pfade sind relativ zu `/api/v1`. Die genauen Schemas von Anfragen und Antwo
 | `GET` | `/players?search=&excludeTeamId=` | Spielersuche, ab 2 Zeichen ([4.2.1](#421-spieler-hinzufügen)) | `200` |
 | `PATCH` | `/players/{playerId}` | ein Profilfeld: `firstName`, `lastName`, `birthDate`, `strongFoot` | `200`, `409` bei beschädigtem Profil |
 | `PUT` | `/players/{playerId}` | beschädigtes Profil vollständig ersetzen: `{ firstName, lastName, birthDate, strongFoot }` ([4.2.3](#423-spieler-bearbeiten)) | `200` |
-| `GET` | `/players/{playerId}/photo?variant=cropped\|original` | Foto | `200 image/jpeg`, `404` ohne Foto |
+| `GET` | `/players/{playerId}/photo?variant=cropped\|original` | Foto | `200 image/jpeg`, `404 PhotoNotFound` ohne Foto |
 | `PUT` | `/players/{playerId}/photo` | Foto hochladen | `200` |
 | `DELETE` | `/players/{playerId}/photo` | Foto entfernen | `204` |
 

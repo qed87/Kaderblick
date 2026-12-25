@@ -38,7 +38,10 @@ export class KaderblickWorld extends World {
   readonly teamEvents = new ScenarioTeamEvents();
   readonly teamRepository = new InMemoryTeamRepository((teamId, event) => {
     this.teamEvents.record(teamId, event);
+    if (event.type === 'PlayerProfileChanged') this.teamsWithProfileChange.push(teamId);
   });
+  /** Teams, in denen eine Profiländerung vermerkt wurde, in der Reihenfolge der Events. */
+  readonly teamsWithProfileChange: number[] = [];
   readonly files = new InMemoryFileStore();
   trainers: Trainer[] = testConfig.trainers;
 

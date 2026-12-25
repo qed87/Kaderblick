@@ -1,14 +1,15 @@
-import multipart from '@fastify/multipart';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
-import { Result } from 'neverthrow';
+import type { Result } from 'neverthrow';
 import { z } from 'zod';
 import { problemDetailsSchema } from '../plugins/errorHandler.ts';
 import type { Projection } from '../projections/projection.ts';
 import type { ReadModels } from '../projections/readModels.ts';
-import { type ImagePair, type ImageVariant, MAX_IMAGE_BYTES, parseImagePair } from '../repositories/jpeg.ts';
+import { type ImagePair, parseImagePair } from '../repositories/jpeg.ts';
 import { seasonFormatSchema } from '../schemas/fieldValues.ts';
 import { teamIdSchema } from '../schemas/ids.ts';
-import type { TeamService, TeamWriteError, TeamWritten } from '../services/teamService.ts';
+import type { TeamService, TeamWriteError } from '../services/teamService.ts';
+import type { TeamWritten } from '../services/teamWrites.ts';
+import { acceptMultipart, imagePairBodySchema, imagePartSchema, imageQuerySchema, jsonPartSchema } from './multipart.ts';
 import { positionTag, replyNotModified, revisionTag, sendTeamError, setWritten } from './teamResponses.ts';
 
 // Felder eines Teams (4.5.1). Leerzeichen am Rand zählen nicht mit. Ob Name und Saison den Regeln
@@ -24,28 +25,6 @@ const newTeamSchema = z.strictObject({
   coaches: coachesSchema.default(null),
 });
 
-/**
- * Result.fromThrowable() returns a lambda expression that Returns a Result-Object.
- */
-const parseJson = Result.fromThrowable((text: string): unknown => JSON.parse(text));
-
-/** Der Teil `data` eines `multipart/form-data`-Requests: JSON als Text. */
-const jsonPartSchema = z.string().transform((text, ctx) =>
-  parseJson(text).match(
-    (value) => value,
-    () => {
-      ctx.addIssue({ code: 'custom', message: 'Der Teil enthält kein gültiges JSON.' });
-      return z.NEVER;
-    },
-  ),
-);
-
-/**
- * Ein Bild als Datei-Teil. Ob es ein JPEG ist, prüft die Route danach am Inhalt (`415`); zu große
- * Dateien lehnt schon das Multipart-Plugin ab (`413`).
- */
-const imagePartSchema = z.instanceof(Buffer).meta({ type: 'string', format: 'binary' });
-
 const createTeamBodySchema = z
   .object({
     data: jsonPartSchema.pipe(newTeamSchema),
@@ -56,10 +35,6 @@ const createTeamBodySchema = z
     message: 'Original und Zuschnitt des Wappens werden nur zusammen geschickt.',
     path: ['crestCropped'],
   });
-
-const crestBodySchema = z.object({ original: imagePartSchema, cropped: imagePartSchema });
-
-const crestQuerySchema = z.object({ variant: z.enum(['cropped', 'original'] satisfies ImageVariant[]) });
 
 /** Ein Feld je Anfrage, mit dem zuletzt gesehenen Wert (6.1.3). */
 const teamChangeSchema = z.discriminatedUnion('field', [
@@ -127,7 +102,7 @@ const imageErrors = { 413: problemDetailsSchema, 415: problemDetailsSchema };
 
 /** Teams anlegen, lesen, ändern und löschen (6.2.2). */
 const teamRoutes: FastifyPluginAsyncZod<TeamRoutesOptions> = async (fastify, opts) => {
-  await fastify.register(multipart, { attachFieldsToBody: 'keyValues', limits: { fileSize: MAX_IMAGE_BYTES } });
+  await acceptMultipart(fastify);
 
   fastify.get(
     '/teams',
@@ -240,7 +215,7 @@ const teamRoutes: FastifyPluginAsyncZod<TeamRoutesOptions> = async (fastify, opt
       schema: {
         summary: 'Wappen als JPEG, zugeschnitten oder im Original',
         params: teamParamsSchema,
-        querystring: crestQuerySchema,
+        querystring: imageQuerySchema,
         produces: ['image/jpeg'],
         response: { 200: imagePartSchema, 304: z.null(), ...errors },
       },
@@ -261,7 +236,7 @@ const teamRoutes: FastifyPluginAsyncZod<TeamRoutesOptions> = async (fastify, opt
         description: '`multipart/form-data` mit den Teilen `original` und `cropped` (JPEG, je bis 5 MB).',
         consumes: ['multipart/form-data'],
         params: teamParamsSchema,
-        body: crestBodySchema,
+        body: imagePairBodySchema,
         response: { 200: teamDetailSchema, ...errors, ...imageErrors },
       },
     },

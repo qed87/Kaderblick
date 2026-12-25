@@ -1,6 +1,7 @@
 import Fastify from 'fastify';
 import app from './app.ts';
 import { describeConfigError, loadConfig } from './config.ts';
+import { loggerOptions } from './logging.ts';
 import configPlugin from './plugins/config.ts';
 import { loadVersion } from './version.ts';
 
@@ -17,7 +18,7 @@ const version = await loadVersion().match(
 );
 
 const fastify = Fastify({
-  logger: { level: config.logLevel },
+  logger: loggerOptions(config.logLevel),
   trustProxy: config.trustProxy,
 });
 
