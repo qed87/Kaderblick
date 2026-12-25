@@ -15,3 +15,6 @@ Kaderblick_Backup_*.json
 
 # Build
 backend/dist/
+frontend/dist/
+frontend/test-results/
+frontend/playwright-report/

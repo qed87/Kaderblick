@@ -1436,7 +1436,7 @@ Kaderblick läuft in einer eigenen Docker-Compose-Umgebung, getrennt von anderen
 
 - Der Reverse Proxy SWAG läuft in der bestehenden Compose-Umgebung und wird von allen Anwendungen auf dem Server gemeinsam genutzt. Er terminiert HTTPS (Zertifikat von Let's Encrypt, `kaderblick.raspo1926.info` ist dort als Domain eingetragen).
 - `kaderblick-frontend` und `kaderblick-backend` hängen zusätzlich im Netzwerk von SWAG. Es wird in der Kaderblick-Compose als `external` mit seinem tatsächlichen Namen eingebunden (z. B. `server_proxy-net`).
-- SWAG leitet für `kaderblick.raspo1926.info` den Pfad `/api/` an `kaderblick-backend:8080` und alles andere an `kaderblick-frontend` weiter. Frontend und Backend liegen damit unter derselben Domain.
+- SWAG leitet für `kaderblick.raspo1926.info` den Pfad `/api/` an `kaderblick-backend:8080` und alles andere an `kaderblick-frontend:8080` weiter. Frontend und Backend liegen damit unter derselben Domain.
 - `kaderblick-backend` und `kaderblick-kurrentdb` kommunizieren über ein internes Netzwerk (`kaderblick-net`). KurrentDB ist nicht im Netzwerk von SWAG und nach außen nicht erreichbar. Die Oberfläche von KurrentDB ist nur auf `127.0.0.1:2113` des Servers freigegeben und wird bei Bedarf per SSH-Tunnel genutzt.
 - KurrentDB läuft ohne TLS (`KURRENTDB_INSECURE=true`), weil sie nur im internen Netzwerk erreichbar ist, und ohne Projektionen (`KURRENTDB_RUN_PROJECTIONS=None`), weil Kaderblick sie nicht braucht.
 
