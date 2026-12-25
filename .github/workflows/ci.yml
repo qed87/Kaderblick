@@ -177,4 +177,14 @@ jobs:
         if: github.event_name != 'pull_request'
         env:
           TAGS: ${{ steps.meta.outputs.tags }}
-        run: echo "$TAGS" | xargs -n 1 docker push
+        # GHCR lehnt einen Push gelegentlich vorübergehend ab, z. B. beim ersten Anlegen des Pakets.
+        run: |
+          push() {
+            for attempt in 1 2 3; do
+              docker push "$1" && return 0
+              echo "::warning::Push von $1 fehlgeschlagen (Versuch $attempt von 3)"
+              sleep $((attempt * 10))
+            done
+            return 1
+          }
+          while read -r tag; do push "$tag"; done <<< "$TAGS"
