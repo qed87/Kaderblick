@@ -10,6 +10,7 @@ import type { TeamFiles } from '../repositories/teamFiles.ts';
 import type { Revision, TeamRepository, TeamRepositoryError } from '../repositories/teamRepository.ts';
 import type { TeamId, TrainerId } from '../schemas/ids.ts';
 import type { ServiceLog } from './serviceLog.ts';
+import type { TeamWritten, WaitForRevision } from './teamWrites.ts';
 import { blankToNull } from './texts.ts';
 
 /** Regeln, die mehrere Teams betreffen; der Service prüft sie über die Team-Übersicht (5.2). */
@@ -19,12 +20,6 @@ export type TeamWriteError = DomainError | TeamRepositoryError | TeamRuleError |
 
 /** Fehler aller Vorgänge des Services; nur das Lesen des Wappens kennt `CrestNotFound`. */
 export type TeamServiceError = TeamWriteError | { type: 'CrestNotFound' };
-
-/** Ergebnis eines Schreibvorgangs: die Revision danach und ob die Read-Models sie schon kennen. */
-export type TeamWritten = { revision: Revision; projectionPending: boolean };
-
-/** Wartet, bis die Read-Models die Revision verarbeitet haben; `false` nach Ablauf der Höchstdauer. */
-export type WaitForRevision = (teamId: TeamId, revision: Revision) => Promise<boolean>;
 
 /** Macht ein Team zum aktiven Team eines Trainers. */
 export type ActivateTeam = (trainerId: TrainerId, teamId: TeamId) => Promise<Result<void, FileStoreError>>;

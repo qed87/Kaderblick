@@ -1,14 +1,13 @@
-import multipart from '@fastify/multipart';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
-import { Result } from 'neverthrow';
 import { z } from 'zod';
 import { problemDetailsSchema } from '../plugins/errorHandler.ts';
-import { type ImagePair, MAX_IMAGE_BYTES, parseImagePair } from '../repositories/jpeg.ts';
+import { type ImagePair, parseImagePair } from '../repositories/jpeg.ts';
 import { positionSchema } from '../schemas/fieldValues.ts';
 import { playerIdSchema, teamIdSchema } from '../schemas/ids.ts';
-import { birthDateSchema, playerProfileSchema } from '../schemas/playerProfile.ts';
+import { enteredProfileSchema } from '../schemas/playerProfile.ts';
 import { squadPlayerSchema } from '../schemas/squadPlayer.ts';
 import type { SquadService } from '../services/squadService.ts';
+import { acceptMultipart, imagePartSchema, jsonPartSchema } from './multipart.ts';
 import { replyNotModified, revisionTag, sendTeamError, setWritten } from './teamResponses.ts';
 
 const teamParamsSchema = z.object({ teamId: z.coerce.number().pipe(teamIdSchema) });
@@ -20,36 +19,18 @@ const addPlayerBodySchema = z.strictObject({
   position: positionSchema.nullable().optional(),
 });
 
-/** Regeln wie für `profile.json`, damit sich jedes angelegte Profil lesen lässt; das Geburtsdatum ist hier Pflicht. */
-const newPlayerDataSchema = z.strictObject({
-  ...playerProfileSchema.shape,
-  birthDate: birthDateSchema.refine(
-    (birthDate) => birthDate <= new Date().toISOString().slice(0, 10),
-    'Das Geburtsdatum liegt in der Zukunft',
-  ),
+const newPlayerDataSchema = enteredProfileSchema.extend({
   shirtNumber: z.number().int().min(1).max(99).nullable().optional(),
   position: positionSchema.nullable().optional(),
 });
+
+const importBodySchema = z.strictObject({ sourceTeamId: teamIdSchema, playerIds: z.array(playerIdSchema) });
 
 const squadChangeSchema = z.discriminatedUnion('field', [
   z.strictObject({ field: z.literal('shirtNumber'), value: z.number().int().min(1).max(99).nullable(), previous: z.number().int().nullable() }),
   z.strictObject({ field: z.literal('position'), value: positionSchema.nullable(), previous: positionSchema.nullable() }),
   z.strictObject({ field: z.literal('active'), value: z.boolean(), previous: z.boolean() }),
 ]);
-
-const parseJson = Result.fromThrowable((text: string): unknown => JSON.parse(text));
-
-const jsonPartSchema = z.string().transform((text, ctx) =>
-  parseJson(text).match(
-    (value) => value,
-    () => {
-      ctx.addIssue({ code: 'custom', message: 'Der Teil enthält kein gültiges JSON.' });
-      return z.NEVER;
-    },
-  ),
-);
-
-const imagePartSchema = z.instanceof(Buffer).meta({ type: 'string', format: 'binary' });
 
 const createPlayerBodySchema = z
   .object({
@@ -75,9 +56,9 @@ const errors = {
 
 const imageErrors = { 413: problemDetailsSchema, 415: problemDetailsSchema };
 
-/** Kader lesen, bestehenden oder neuen Spieler hinzufügen (6.2.3). */
+/** Kader lesen und ändern (6.2.3). */
 const squadRoutes: FastifyPluginAsyncZod<SquadRoutesOptions> = async (fastify, opts) => {
-  await fastify.register(multipart, { attachFieldsToBody: 'keyValues', limits: { fileSize: MAX_IMAGE_BYTES } });
+  await acceptMultipart(fastify);
 
   fastify.get(
     '/teams/:teamId/squad',
@@ -150,6 +131,25 @@ const squadRoutes: FastifyPluginAsyncZod<SquadRoutesOptions> = async (fastify, o
       setWritten(reply, written);
       void reply.code(201).header('location', `${fastify.prefix}/teams/${teamId}/squad/${playerId}`);
       return { playerId };
+    },
+  );
+
+  fastify.post(
+    '/teams/:teamId/squad/import',
+    {
+      schema: {
+        summary: 'Spieler aus dem Kader eines anderen Teams übernehmen',
+        params: teamParamsSchema,
+        body: importBodySchema,
+        response: { 200: z.object({ added: z.number().int() }), ...errors },
+      },
+    },
+    async (request, reply) => {
+      const { sourceTeamId, playerIds } = request.body;
+      const imported = await opts.squad.importSquad(request.params.teamId, sourceTeamId, playerIds);
+      if (imported.isErr()) return sendTeamError(request, reply, imported.error);
+      setWritten(reply, imported.value.written);
+      return { added: imported.value.added };
     },
   );
 

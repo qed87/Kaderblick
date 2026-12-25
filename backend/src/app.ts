@@ -19,6 +19,7 @@ import { TrainerSettingsFiles } from './repositories/trainerSettings.ts';
 import sessionRoutes from './routes/session.ts';
 import settingsRoutes from './routes/settings.ts';
 import squadRoutes from './routes/squad.ts';
+import playerRoutes from './routes/players.ts';
 import matchRoutes from './routes/matches.ts';
 import trainingRoutes from './routes/trainings.ts';
 import statisticsRoutes from './routes/statistics.ts';
@@ -27,6 +28,7 @@ import systemRoutes from './routes/system.ts';
 import teamRoutes from './routes/teams.ts';
 import type { TeamId } from './schemas/ids.ts';
 import { SettingsService } from './services/settingsService.ts';
+import { PlayerService } from './services/playerService.ts';
 import { SquadService } from './services/squadService.ts';
 import { MatchService } from './services/matchService.ts';
 import { TrainingService } from './services/trainingService.ts';
@@ -106,6 +108,11 @@ async function app(fastify: FastifyInstance, opts: AppOptions) {
     projection: fastify.projection,
   });
   await fastify.register(squadRoutes, { prefix: API_PREFIX, squad: new SquadService(teamData) });
+  await fastify.register(playerRoutes, {
+    prefix: API_PREFIX,
+    players: new PlayerService(teamData),
+    projection: fastify.projection,
+  });
   await fastify.register(matchRoutes, { prefix: API_PREFIX, matches: new MatchService(teamData) });
   await fastify.register(trainingRoutes, { prefix: API_PREFIX, trainings: new TrainingService(teamData) });
   await fastify.register(statisticsRoutes, { prefix: API_PREFIX, statistics: new StatisticsService(teamData) });

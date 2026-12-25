@@ -7,7 +7,7 @@ import type { PlayerFiles, PlayerFilesError } from '../repositories/playerFiles.
 import type { Revision, TeamRepositoryError } from '../repositories/teamRepository.ts';
 import type { TeamId } from '../schemas/ids.ts';
 import type { ServiceLog } from './serviceLog.ts';
-import { readSquadPlayers } from './squadPlayers.ts';
+import { readPlayers } from './squadPlayers.ts';
 
 export type CsvServiceError = DomainError | TeamRepositoryError | PlayerFilesError;
 
@@ -37,7 +37,7 @@ export class CsvService {
     const team = readModels.activeTeam(teamId);
     if (!team) return err({ type: 'TeamDeleted' });
 
-    const players = await readSquadPlayers(team.squad(), playerFiles, log);
+    const players = await readPlayers(team.squad(), playerFiles, log);
     if (players.isErr()) return err(players.error);
 
     const details = team.appointmentDetails();

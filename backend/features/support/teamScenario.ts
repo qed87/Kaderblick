@@ -32,6 +32,11 @@ export class TeamScenario {
     return idFor(this.#playerIds, alias);
   }
 
+  /** Legt die playerId zu einem Namen selbst fest. */
+  usePlayerId(alias: string, playerId: PlayerId): void {
+    this.#playerIds.set(alias, playerId);
+  }
+
   /** Liefert die feste ID eines Termins zu einem Kürzel wie "M1" im Szenario. */
   appointmentId(alias: string): AppointmentId {
     return idFor(this.#appointmentIds, alias);

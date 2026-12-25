@@ -8,20 +8,19 @@ import type { TeamReadModel } from '../projections/teamReadModel.ts';
 import type { AppointmentFiles } from '../repositories/appointmentFiles.ts';
 import type { FileStoreError } from '../repositories/fileStore.ts';
 import type { PlayerFiles, PlayerFilesError } from '../repositories/playerFiles.ts';
-import type { Revision, TeamRepository, TeamRepositoryError } from '../repositories/teamRepository.ts';
+import type { Revision, TeamRepositoryError } from '../repositories/teamRepository.ts';
 import type { PerformanceChange } from '../schemas/appointments.ts';
 import type { AppointmentId, PlayerId, TeamId } from '../schemas/ids.ts';
 import type { ServiceLog } from './serviceLog.ts';
-import { readSquadPlayers, type SquadPlayerView } from './squadPlayers.ts';
+import { readPlayers, type SquadPlayerView } from './squadPlayers.ts';
+import { saveTeam, type TeamWriteDependencies, type TeamWritten } from './teamWrites.ts';
 import { blankToNull } from './texts.ts';
 
 export type AppointmentServiceError = DomainError | TeamRepositoryError | PlayerFilesError;
 
-export type AppointmentWritten = { revision: Revision; projectionPending: boolean };
+export type AppointmentWritten = TeamWritten;
 
-export type AppointmentServiceDependencies = {
-  repository: TeamRepository;
-  waitForRevision: (teamId: TeamId, revision: Revision) => Promise<boolean>;
+export type AppointmentServiceDependencies = TeamWriteDependencies & {
   readModels: Pick<ReadModels, 'teamSummary' | 'activeTeam' | 'revision'>;
   appointmentFiles: AppointmentFiles;
   playerFiles: PlayerFiles;
@@ -48,9 +47,6 @@ type TextEdit = {
   remove: () => Promise<Result<void, FileStoreError>>;
 };
 
-/** Ob nach einer Änderung etwas zu speichern ist. */
-type Change = 'changed' | 'unchanged';
-
 const ATTRIBUTES = {
   'attributes.effort': 'effort',
   'attributes.technique': 'technique',
@@ -63,10 +59,8 @@ const ATTRIBUTES = {
  * Was Spieltage und Trainings gemeinsam haben: lesen, löschen, Notiz, Kommentar und Zurücksetzen.
  * Die Unterklassen ergänzen das Anlegen und die Felder ihrer Termin-Art.
  *
- * Änderungen laufen wie im `TeamService` ab: laden, Geschäftsmethode aufrufen, speichern, bei
- * `ConcurrencyConflict` einmal wiederholen, auf die Read-Models warten. Die gemeinsamen Methoden
- * des Teams (5.3.3, 5.3.6) gelten für beide Termin-Arten; `ensureKind` lehnt deshalb vorher die ID
- * der anderen Art wie eine unbekannte ab.
+ * Geschrieben wird über `saveTeam`. Die gemeinsamen Methoden des Teams (5.3.3, 5.3.6) gelten für
+ * beide Termin-Arten; `ensureKind` lehnt deshalb vorher die ID der anderen Art wie eine unbekannte ab.
  */
 export abstract class AppointmentService<Summary extends SummaryBase, Rating extends RatingBase> {
   readonly #deps: AppointmentServiceDependencies;
@@ -104,7 +98,7 @@ export abstract class AppointmentService<Summary extends SummaryBase, Rating ext
       const rating = recorded.get(player.playerId);
       return player.active || (rating !== undefined && (this.isRecorded(rating) || rating.hasComment));
     });
-    const players = await readSquadPlayers(shown, this.#deps.playerFiles, this.#deps.log);
+    const players = await readPlayers(shown, this.#deps.playerFiles, this.#deps.log);
     if (players.isErr()) return err(players.error);
 
     const ratings: PlayerRating<Rating>[] = [];
@@ -130,7 +124,7 @@ export abstract class AppointmentService<Summary extends SummaryBase, Rating ext
     const { team, detail } = found.value;
 
     const entry = team.squad().filter((player) => player.playerId === playerId);
-    const players = await readSquadPlayers(entry, this.#deps.playerFiles, this.#deps.log);
+    const players = await readPlayers(entry, this.#deps.playerFiles, this.#deps.log);
     if (players.isErr()) return err(players.error);
     const [player] = players.value;
     if (!player) return err({ type: 'PlayerNotInSquad', playerId });
@@ -234,7 +228,7 @@ export abstract class AppointmentService<Summary extends SummaryBase, Rating ext
     const appointmentId = randomUUID();
     const text = blankToNull(notes);
 
-    const written = await this.#save(teamId, async (team) => {
+    const written = await saveTeam<AppointmentServiceError>(this.#deps, teamId, async (team) => {
       const scheduled = schedule(team, appointmentId);
       if (scheduled.isErr()) return err(scheduled.error);
       if (text === null) return ok('changed');
@@ -268,7 +262,7 @@ export abstract class AppointmentService<Summary extends SummaryBase, Rating ext
     appointmentId: AppointmentId,
     change: (team: Team) => Result<void, DomainError>,
   ): Promise<Result<AppointmentWritten, AppointmentServiceError>> {
-    return this.#save(teamId, async (team) =>
+    return saveTeam<AppointmentServiceError>(this.#deps, teamId, async (team) =>
       this.ensureKind(team, appointmentId)
         .andThen(() => change(team))
         .map(() => 'changed'),
@@ -319,7 +313,7 @@ export abstract class AppointmentService<Summary extends SummaryBase, Rating ext
     const { field, value, previous } = edit;
     let fileWritten = false;
 
-    const written = await this.#save(teamId, async (team) => {
+    const written = await saveTeam<AppointmentServiceError>(this.#deps, teamId, async (team) => {
       const recorded = this.ensureKind(team, appointmentId).andThen(() => edit.record(team));
       if (recorded.isErr()) return err(recorded.error);
       // Beim zweiten Versuch steht schon der eigene Text in der Datei; verglichen wurde beim ersten.
@@ -342,33 +336,6 @@ export abstract class AppointmentService<Summary extends SummaryBase, Rating ext
     const removed = await edit.remove();
     if (removed.isErr()) this.#logCleanup(removed.error, teamId, appointmentId);
     return written;
-  }
-
-  /**
-   * Lädt das Team, lässt es ändern und speichert die neuen Events; bei einem `ConcurrencyConflict`
-   * einmal erneut. Meldet `change`, dass sich nichts geändert hat, wird nichts geschrieben (Regel 12).
-   */
-  async #save(
-    teamId: TeamId,
-    change: (team: Team) => Promise<Result<Change, AppointmentServiceError>>,
-  ): Promise<Result<AppointmentWritten, AppointmentServiceError>> {
-    const attempt = async (): Promise<Result<Revision, AppointmentServiceError>> => {
-      const loaded = await this.#deps.repository.load(teamId);
-      if (loaded.isErr()) return err(loaded.error);
-      const { team, revision } = loaded.value;
-
-      const changed = await change(team);
-      if (changed.isErr()) return err(changed.error);
-      if (changed.value === 'unchanged') return ok(revision);
-      return this.#deps.repository.save(teamId, team, revision);
-    };
-
-    let saved = await attempt();
-    if (saved.isErr() && saved.error.type === 'ConcurrencyConflict') saved = await attempt();
-    if (saved.isErr()) return err(saved.error);
-
-    const reached = await this.#deps.waitForRevision(teamId, saved.value);
-    return ok({ revision: saved.value, projectionPending: !reached });
   }
 
   /** Die Änderung ist gespeichert; übrig gebliebene Dateien holt der Aufräumjob nach (5.4.3). */

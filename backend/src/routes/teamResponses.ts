@@ -3,9 +3,9 @@ import { INTERNAL_ERROR, type ProblemDetails, sendProblem } from '../plugins/err
 import type { GlobalPosition } from '../projections/projection.ts';
 import type { ImageError } from '../repositories/jpeg.ts';
 import type { Revision } from '../repositories/teamRepository.ts';
-import type { PlayerFilesError } from '../repositories/playerFiles.ts';
-import type { PlayerNotFoundError } from '../services/squadService.ts';
-import type { TeamServiceError, TeamWritten } from '../services/teamService.ts';
+import type { PlayerServiceError } from '../services/playerService.ts';
+import type { TeamServiceError } from '../services/teamService.ts';
+import type { TeamWritten } from '../services/teamWrites.ts';
 
 /** Die Revision eines Teams als `ETag`, in Anführungszeichen (6.1.4). */
 export function revisionTag(revision: Revision): string {
@@ -55,7 +55,7 @@ function problem(type: string, status: number, title: string, detail: string): P
 }
 
 /** Fehler eines Team-Vorgangs, auch ein ungültiges Bild, das die Route vor dem Service erkennt. */
-export type TeamProblemSource = TeamServiceError | ImageError | PlayerFilesError | PlayerNotFoundError;
+export type TeamProblemSource = TeamServiceError | ImageError | PlayerServiceError;
 
 /** Fachliche Fehler und Fehler des Repositorys als Problem Details (5.3.9). Ohne personenbezogene Daten. */
 export function teamProblem(error: TeamProblemSource): ProblemDetails | undefined {
@@ -79,6 +79,15 @@ export function teamProblem(error: TeamProblemSource): ProblemDetails | undefine
       return problem('PlayerAlreadyInSquad', 409, 'Der Spieler ist bereits im Kader.', `Spieler ${error.playerId} ist bereits im Kader.`);
     case 'PlayerNotFound':
       return problem('PlayerNotFound', 404, 'Der Spieler existiert nicht.', `Spieler ${error.playerId} existiert nicht.`);
+    case 'PhotoNotFound':
+      return problem('PhotoNotFound', 404, 'Der Spieler hat kein Foto.', `Für Spieler ${error.playerId} ist kein Foto gespeichert.`);
+    case 'ProfileUnreadable':
+      return problem(
+        'ProfileUnreadable',
+        409,
+        'Das Profil ist beschädigt.',
+        `Das Profil von Spieler ${error.playerId} muss vollständig neu eingegeben werden.`,
+      );
     case 'PlayerNotInSquad':
       return problem('PlayerNotInSquad', 404, 'Der Spieler ist nicht im Kader.', `Spieler ${error.playerId} ist nicht im Kader.`);
     case 'PlayerInactive':
