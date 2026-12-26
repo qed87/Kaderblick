@@ -61,16 +61,12 @@ export class Projection {
     // Systemevents wie `$streamDeleted` nach einem Tombstone gehören zu keinem Team.
     if (record.type.startsWith('$')) return;
 
+    // Nur Stream, Revision und Typ: Die Daten eines fehlerhaften Events werden nie protokolliert.
+    const logContext = { streamId: record.streamId, revision: String(record.revision), eventType: record.type };
+
     const teamId = teamIdOf(record.streamId);
-    const skip = (reason: string) => {
-      // Nur Stream, Revision und Typ: Die Daten eines fehlerhaften Events werden nie protokolliert.
-      this.#log.error(
-        { streamId: record.streamId, revision: String(record.revision), eventType: record.type },
-        `Ungültiges Event übersprungen${reason}`,
-      );
-    };
     if (teamId === undefined) {
-      skip('');
+      this.#log.error(logContext, 'Ungültiges Event übersprungen');
       return;
     }
 
@@ -80,7 +76,7 @@ export class Projection {
         this.#resolveWaiters(teamId, record.revision);
       },
       (message) => {
-        skip(`: ${message}`);
+        this.#log.error(logContext, `Ungültiges Event übersprungen: ${message}`);
       },
     );
   }
