@@ -19,7 +19,7 @@ export type SubscribeToTeamEvents = (
 ) => TeamEventSubscription;
 
 /** Subscription auf `$all`, gefiltert auf Streams mit dem Präfix `team-` (5.5.1). */
-export function kurrentTeamEvents(client: KurrentDBClient): SubscribeToTeamEvents {
+export function kurrentTeamEventSubscriber(client: KurrentDBClient): SubscribeToTeamEvents {
   return (from, handlers) => {
     let stopped = false;
     const subscription = client.subscribeToAll({

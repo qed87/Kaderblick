@@ -3,7 +3,7 @@ import app from '../../src/app.ts';
 import type { Config } from '../../src/config.ts';
 import configPlugin from '../../src/plugins/config.ts';
 import type { FileStore } from '../../src/repositories/fileStore.ts';
-import type { SubscribeToTeamEvents } from '../../src/repositories/kurrentTeamEvents.ts';
+import type { SubscribeToTeamEvents } from '../../src/repositories/kurrentTeamEventSubscriber.ts';
 import type { TeamRepository } from '../../src/repositories/teamRepository.ts';
 import { InMemoryFileStore } from './inMemoryFileStore.ts';
 import { InMemoryTeamRepository } from './inMemoryTeamRepository.ts';

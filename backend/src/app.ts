@@ -10,7 +10,7 @@ import kurrentDb from './plugins/kurrentDb.ts';
 import readModels from './plugins/readModels.ts';
 import { AppointmentFiles } from './repositories/appointmentFiles.ts';
 import { type FileStore, NodeFileStore } from './repositories/fileStore.ts';
-import type { SubscribeToTeamEvents } from './repositories/kurrentTeamEvents.ts';
+import type { SubscribeToTeamEvents } from './repositories/kurrentTeamEventSubscriber.ts';
 import { KurrentTeamRepository } from './repositories/kurrentTeamRepository.ts';
 import { PlayerFiles } from './repositories/playerFiles.ts';
 import { TeamFiles } from './repositories/teamFiles.ts';

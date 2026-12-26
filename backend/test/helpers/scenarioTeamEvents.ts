@@ -1,6 +1,6 @@
 import { type TeamEvent, teamEventMetadata } from '../../src/domain/events.ts';
 import type { TeamEventRecord } from '../../src/projections/projection.ts';
-import type { SubscribeToTeamEvents, TeamEventHandlers } from '../../src/repositories/kurrentTeamEvents.ts';
+import type { SubscribeToTeamEvents, TeamEventHandlers } from '../../src/repositories/kurrentTeamEventSubscriber.ts';
 import type { Revision } from '../../src/repositories/teamRepository.ts';
 import type { TeamId } from '../../src/schemas/ids.ts';
 

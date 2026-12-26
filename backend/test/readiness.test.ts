@@ -4,7 +4,7 @@ import type { FastifyInstance } from 'fastify';
 import { teamEventMetadata } from '../src/domain/events.ts';
 import type { GlobalPosition } from '../src/projections/projection.ts';
 import { RESUBSCRIBE_DELAY_MS } from '../src/plugins/readModels.ts';
-import type { SubscribeToTeamEvents, TeamEventHandlers } from '../src/repositories/kurrentTeamEvents.ts';
+import type { SubscribeToTeamEvents, TeamEventHandlers } from '../src/repositories/kurrentTeamEventSubscriber.ts';
 import { buildTestApp } from './helpers/app.ts';
 
 /** Quelle von Team-Events, die der Test von außen steuert. */

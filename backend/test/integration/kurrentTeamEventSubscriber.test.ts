@@ -4,7 +4,7 @@ import { KurrentDBClient } from '@kurrent/kurrentdb-client';
 import { Team } from '../../src/domain/team.ts';
 import { Projection, type ProjectionLog } from '../../src/projections/projection.ts';
 import { ReadModels } from '../../src/projections/readModels.ts';
-import { kurrentTeamEvents, type TeamEventSubscription } from '../../src/repositories/kurrentTeamEvents.ts';
+import { kurrentTeamEventSubscriber, type TeamEventSubscription } from '../../src/repositories/kurrentTeamEventSubscriber.ts';
 import { KurrentTeamRepository } from '../../src/repositories/kurrentTeamRepository.ts';
 import { teamStreamName } from '../../src/repositories/teamRepository.ts';
 
@@ -28,7 +28,7 @@ describe('Subscription auf Team-Events', () => {
     (await repository.save(teamId, team, null))._unsafeUnwrap();
 
     const caughtUp = new Promise<void>((resolve, reject) => {
-      subscription = kurrentTeamEvents(client)(undefined, {
+      subscription = kurrentTeamEventSubscriber(client)(undefined, {
         onEvent: (record) => {
           projection.handle(record);
         },

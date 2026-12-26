@@ -3,10 +3,10 @@ import fp from 'fastify-plugin';
 import { Projection } from '../projections/projection.ts';
 import { ReadModels } from '../projections/readModels.ts';
 import {
-  kurrentTeamEvents,
+  kurrentTeamEventSubscriber,
   type SubscribeToTeamEvents,
   type TeamEventSubscription,
-} from '../repositories/kurrentTeamEvents.ts';
+} from '../repositories/kurrentTeamEventSubscriber.ts';
 import { type ProblemDetails, sendProblem } from './errorHandler.ts';
 
 declare module 'fastify' {
@@ -43,7 +43,7 @@ export type ReadModelsPluginOptions = {
 async function readModelsPlugin(fastify: FastifyInstance, opts: ReadModelsPluginOptions) {
   const readModels = new ReadModels();
   const projection = new Projection(readModels, fastify.log);
-  const subscribe = opts.subscribe ?? kurrentTeamEvents(fastify.kurrentDb);
+  const subscribe = opts.subscribe ?? kurrentTeamEventSubscriber(fastify.kurrentDb);
   fastify.decorate('readModels', readModels);
   fastify.decorate('projection', projection);
 
