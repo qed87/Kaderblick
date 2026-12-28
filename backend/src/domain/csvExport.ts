@@ -1,5 +1,5 @@
 import type { AppointmentDetail, MatchDetail, SquadEntry, TrainingDetail } from '../projections/teamReadModel.ts';
-import type { Attendance, Competition, FocusArea, Participation, Venue } from '../schemas/fieldValues.ts';
+import type { Attendance, Card, Competition, FocusArea, Participation, Venue } from '../schemas/fieldValues.ts';
 import { isMatchDetail } from './appointmentDetail.ts';
 import type { Performance } from './rating.ts';
 
@@ -86,7 +86,7 @@ function matchRow({ appointment, ratings }: MatchDetail, player: ExportedPlayer,
   if (!rating?.participation) return undefined;
   const { date, matchday, opponent, venue, competition, goalsFor, goalsAgainst } = appointment;
   const { goals, assists, saves, cards } = rating;
-  const shown = (card: (typeof cards)[number]) => cards.filter((candidate) => candidate === card).length;
+  const shown = (card: Card) => cards.filter((candidate) => candidate === card).length;
   return [
     'Spieltag', formatDate(date), matchday, opponent,
     venue && VENUES[venue], competition && COMPETITIONS[competition], goalsFor, goalsAgainst,
