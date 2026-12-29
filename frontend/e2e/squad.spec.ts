@@ -8,14 +8,45 @@ const PNG = Buffer.from(
   'base64',
 );
 
+test('Ein Spieler braucht nur einen Vornamen; der Suchtext wird dazu', async ({ team }) => {
+  const { page } = team;
+  await page.getByRole('button', { name: 'Spieler hinzufügen' }).click();
+  await page.getByLabel('In anderen Teams suchen').fill('Carla');
+  await page.getByRole('button', { name: 'Neuen Spieler anlegen' }).click();
+  await page.getByRole('button', { name: 'Speichern' }).click();
+  await page.getByRole('button', { name: /Carla/ }).click();
+  await expect(page.getByRole('heading', { name: 'Carla', exact: true })).toBeVisible();
+});
+
+test('Ein halb gelöschtes Geburtsdatum wird nicht gespeichert, ein ganz gelöschtes schon', async ({ team, erika }) => {
+  const { page, teamId, players } = team;
+  const birthDate = async () =>
+    (await erika<SquadPlayer[]>('GET', `/teams/${teamId}/squad`)).find(({ playerId }) => playerId === players.anna)?.birthDate;
+  const before = await birthDate();
+  expect(before).toBeTruthy();
+  await page.getByRole('button', { name: /Anna Adler/ }).click();
+  const field = page.getByLabel('Geburtsdatum');
+  await field.click();
+  await field.press('Backspace');
+  await page.getByLabel('Vorname').focus();
+  await expect(page.getByText('Bitte ein vollständiges Datum angeben.')).toBeVisible();
+  expect(await birthDate()).toBe(before);
+
+  await field.fill('');
+  await field.blur();
+  await expect.poll(birthDate).toBeNull();
+});
+
 test('Neuen Spieler anlegen: Der Suchtext wird zum Namen, fehlende Angaben stehen am Feld', async ({ team }) => {
   const { page } = team;
   await page.getByRole('button', { name: 'Spieler hinzufügen' }).click();
   await page.getByLabel('In anderen Teams suchen').fill('Carla Claasen');
   await expect(page.getByText('Kein Spieler gefunden.')).toBeVisible();
   await page.getByRole('button', { name: 'Neuen Spieler anlegen' }).click();
+  await page.getByLabel('Vorname').fill('');
   await page.getByRole('button', { name: 'Speichern' }).click();
-  await expect(page.getByText('Geburtsdatum darf nicht leer sein.')).toBeVisible();
+  await expect(page.getByText('Vorname darf nicht leer sein.')).toBeVisible();
+  await page.getByLabel('Vorname').fill('Carla');
   await page.getByLabel('Geburtsdatum').fill('2010-05-05');
   await page.getByLabel('Rückennummer').fill('9');
   await page.getByRole('button', { name: 'Speichern' }).click();

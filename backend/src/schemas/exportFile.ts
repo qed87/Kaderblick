@@ -78,12 +78,6 @@ function mapped<const Values extends Record<string, string>>(values: Values) {
     .transform((value): Values[keyof Values] | null => (value ? values[value as keyof Values] : null));
 }
 
-/**
- * Nachname für Spieler, die in der alten App keinen haben. Das neue Profil verlangt einen; der
- * Platzhalter fällt im Kader auf und wird dort ersetzt.
- */
-export const MISSING_LAST_NAME = '?';
-
 const teamSchema = z.object({
   id: oldIdSchema,
   name: z.string().trim().min(1),
@@ -99,7 +93,7 @@ const playerSchema = z.object({
   id: oldIdSchema,
   teamId: oldIdSchema,
   first: playerProfileSchema.shape.firstName,
-  last: textSchema.transform((last) => last ?? MISSING_LAST_NAME).pipe(playerProfileSchema.shape.lastName),
+  last: playerProfileSchema.shape.lastName,
   nr: countSchema,
   pos: z
     .enum(['', ...positionSchema.options])
@@ -255,8 +249,6 @@ export type ExportFile = {
   teams: ExportedTeam[];
   /** Bewertungen, deren Termin oder Spieler es in der Datei nicht (mehr) gibt; sie werden nicht übernommen. */
   orphanedRatings: number;
-  /** Spieler ohne Nachnamen; sie bekommen `MISSING_LAST_NAME`. */
-  playersWithoutLastName: number;
 };
 
 type AddIssue = (path: (string | number)[], message: string) => void;
@@ -380,11 +372,7 @@ function toExportFile({ db, images }: RawExport): ExportFile {
   });
 
   const allRatings = Object.values(db.ratings).reduce((sum, ratings) => sum + Object.keys(ratings).length, 0);
-  return {
-    teams,
-    orphanedRatings: allRatings - usedRatings,
-    playersWithoutLastName: db.players.filter((player) => player.last === MISSING_LAST_NAME).length,
-  };
+  return { teams, orphanedRatings: allRatings - usedRatings };
 }
 
 const exportFileSchema = rawExportSchema

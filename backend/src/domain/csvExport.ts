@@ -2,6 +2,7 @@ import type { AppointmentDetail, MatchDetail, SquadEntry, TrainingDetail } from 
 import type { Attendance, Card, Competition, FocusArea, Participation, Venue } from '../schemas/fieldValues.ts';
 import { isMatchDetail } from './appointmentDetail.ts';
 import type { Performance } from './rating.ts';
+import { byName } from '../schemas/playerProfile.ts';
 
 const HEADERS = [
   'Art', 'Datum', 'Spieltag-Nr.', 'Gegner', 'Ort', 'Wettbewerb', 'Tore Team', 'Tore Gegner',
@@ -61,11 +62,7 @@ export function commentKey(appointmentId: string, playerId: string): string {
 
 /** Rückennummer aufsteigend, Spieler ohne Nummer am Ende, dann Name und Vorname. */
 function byShirtNumberThenName(a: ExportedPlayer, b: ExportedPlayer): number {
-  return (
-    (a.shirtNumber ?? Infinity) - (b.shirtNumber ?? Infinity) ||
-    a.lastName.localeCompare(b.lastName, 'de') ||
-    a.firstName.localeCompare(b.firstName, 'de')
-  );
+  return (a.shirtNumber ?? Infinity) - (b.shirtNumber ?? Infinity) || byName(a, b);
 }
 
 function performanceCells({ grade, fairness, attributes }: Performance): Cell[] {

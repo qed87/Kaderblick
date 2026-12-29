@@ -138,6 +138,7 @@ Then('the squad is:', function (this: KaderblickWorld, table: DataTable) {
     Object.fromEntries(
       Object.entries(row).map(([column, cell]): [string, unknown] => {
         if (cell === '') return [column, null];
+        if (cell === '""') return [column, ''];
         if (column === 'shirtNumber') return [column, Number(cell)];
         if (column === 'active' || column === 'hasPhoto') return [column, cell === 'true'];
         return [column, cell];

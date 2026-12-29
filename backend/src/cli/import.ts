@@ -12,7 +12,7 @@ import { kurrentTeamEventSubscriber } from '../repositories/kurrentTeamEventSubs
 import { KurrentTeamRepository } from '../repositories/kurrentTeamRepository.ts';
 import { PlayerFiles } from '../repositories/playerFiles.ts';
 import { TeamFiles } from '../repositories/teamFiles.ts';
-import { type ExportFile, MISSING_LAST_NAME, parseExportFile } from '../schemas/exportFile.ts';
+import { type ExportFile, parseExportFile } from '../schemas/exportFile.ts';
 import { type ImportedTeam, type ImportIncomplete, type ImportRejected, ImportService } from '../services/importService.ts';
 
 // Import der Exportdatei der bisherigen App (Spezifikation 8.3): `node dist/cli/import.js <Datei>`,
@@ -113,9 +113,6 @@ async function main(args: readonly string[]): Promise<Result<void, string>> {
   if (imported.isErr()) return err(imported.error);
 
   for (const team of imported.value) print(describeTeam(team));
-  if (file.value.playersWithoutLastName > 0) {
-    print(`Ohne Nachnamen: ${file.value.playersWithoutLastName} Spieler, importiert mit „${MISSING_LAST_NAME}“. Bitte in der App nachtragen.`);
-  }
   if (file.value.orphanedRatings > 0) {
     print(`Nicht übernommen: ${file.value.orphanedRatings} Bewertungen zu Terminen oder Spielern, die es in der Datei nicht gibt`);
   }

@@ -57,12 +57,10 @@ describe('parseExportFile', () => {
     assert.deepEqual(photo?.original, photo?.cropped);
   });
 
-  it('setzt für einen fehlenden Nachnamen den Platzhalter ein und zählt ihn', () => {
+  it('lässt einen fehlenden Nachnamen leer', () => {
     const file = exportFile();
     set(file.db.players[1], { last: ' ' });
-    const parsed = parseExportFile(file)._unsafeUnwrap();
-    assert.equal(parsed.teams[0]?.players[1]?.profile.lastName, '?');
-    assert.equal(parsed.playersWithoutLastName, 1);
+    assert.equal(parseExportFile(file)._unsafeUnwrap().teams[0]?.players[1]?.profile.lastName, '');
   });
 
   it('zählt Bewertungen ohne Termin oder Spieler, statt sie zu übernehmen', () => {

@@ -37,6 +37,13 @@ Feature: Searching for players
       When the trainer searches for "bra"
       Then the full names found are "Bra Adler, Lena Brandt, Tim Brandt"
 
+    Scenario: A player without a last name is sorted by his first name
+      Given team 2 has the player "Tim" "Brandt"
+      And team 2 has the player "Cara" ""
+      And team 2 has the player "Ida" "Drabra"
+      When the trainer searches for "ra"
+      Then the full names found are "Tim Brandt, Cara, Ida Drabra"
+
     Scenario: A player is found once, with all his teams
       Given team 2 has the player "Lena" "Brandt"
       And "Brandt" is also in team 3

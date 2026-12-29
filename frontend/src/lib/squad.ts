@@ -3,8 +3,9 @@ import { keysOf, POSITIONS } from './labels.ts';
 
 type Named = Pick<SquadPlayer, 'firstName' | 'lastName'>;
 
+/** Nach Name, dann Vorname; ohne Nachnamen steht ein Spieler unter seinem Vornamen (4.2). */
 export function byName(a: Named, b: Named): number {
-  return a.lastName.localeCompare(b.lastName, 'de') || a.firstName.localeCompare(b.firstName, 'de');
+  return (a.lastName || a.firstName).localeCompare(b.lastName || b.firstName, 'de') || a.firstName.localeCompare(b.firstName, 'de');
 }
 
 export type SquadGroup<P> = { key: Position | 'none' | 'inactive'; title: string; players: P[] };

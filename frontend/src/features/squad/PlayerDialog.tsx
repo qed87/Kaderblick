@@ -68,8 +68,7 @@ function ProfileSection({ player }: { player: SquadPlayer }) {
         max={today()}
         value={player.birthDate}
         fromInput={(input) => input || null}
-        // Importierte Spieler haben noch keins; unverändert leer ist deshalb kein Fehler.
-        check={(input) => (input === '' && player.birthDate === null ? null : birthDateCheck(input))}
+        check={birthDateCheck}
         save={change('birthDate')}
       />
       <SavedChoice label="Starker Fuß" labels={STRONG_FEET} value={player.strongFoot} clearable save={change('strongFoot')} />

@@ -14,7 +14,7 @@ export const text =
   };
 
 export const firstNameCheck = text('Vorname', 50, true);
-export const lastNameCheck = text('Name', 50, true);
+export const lastNameCheck = text('Name', 50);
 export const teamNameCheck = text('Name', 100, true);
 
 export const seasonCheck: Check<string> = (value) => {
@@ -25,10 +25,9 @@ export const seasonCheck: Check<string> = (value) => {
 /** Nimmt auch die angezeigte Schreibweise `2026/27` an. */
 export const toSeason = (value: string): string => value.trim().replace('/', '_');
 
-export const birthDateCheck: Check<string> = (value) => {
-  if (value === '') return 'Geburtsdatum darf nicht leer sein.';
-  return value > today() ? 'Das Geburtsdatum liegt in der Zukunft.' : null;
-};
+/** Leer ist erlaubt. */
+export const birthDateCheck: Check<string> = (value) => (value > today() ? 'Das Geburtsdatum liegt in der Zukunft.' : null);
+export const INCOMPLETE_DATE = 'Bitte ein vollständiges Datum angeben.';
 export const dateCheck: Check<string> = (value) => (value === '' ? 'Bitte ein gültiges Datum angeben.' : null);
 
 /** Ganze Zahl in einem Textfeld; leer ist erlaubt, wenn das Feld nicht Pflicht ist. */

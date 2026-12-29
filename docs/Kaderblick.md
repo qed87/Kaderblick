@@ -79,7 +79,7 @@ Die App gliedert sich in fünf Reiter: `Kader`, `Termine`, `Auswertungen`, `Team
 | Wappen im Frontend zuschneiden | Das Frontend schneidet das Wappen zu und schickt Original und Zuschnitt als JPEG (max. 5 MB je Bild). Das Backend prüft nur Typ und Größe und braucht keine Bildbibliothek. |
 | Aktives Team pro Trainer | Das aktive Team wird pro Trainer im Backend gespeichert und gilt auf allen Endgeräten des Trainers. |
 | Aktualität im Frontend | Schreibende Endpunkte antworten erst, wenn die Read-Models die neue Revision verarbeitet haben (höchstens 2 Sekunden). Änderungen anderer Trainer erkennt das Frontend per Polling (Ansichtswechsel, Fenster im Vordergrund, alle 30 Sekunden) mit der Team-Revision als `ETag`. Hat ein anderer Trainer ein Feld inzwischen geändert, wird das Speichern dieses Feldes mit `409 EditConflict` abgelehnt. Kein Push (Details siehe [7](#7-gemeinsamer-datenstand)). |
-| Geburtsdatum Pflicht | Ein neuer Spieler braucht Vorname, Name und Geburtsdatum. So lassen sich gleichnamige Spieler unterscheiden. Nur beim Import darf es fehlen ([8.3.2](#832-zuordnung-der-felder)); das Profil speichert dann `birthDate: null`. |
+| Nur der Vorname ist Pflicht | Name und Geburtsdatum eines Spielers sind freiwillig, weil Trainer sie nicht immer kennen. Das Profil speichert dann `lastName: ""` bzw. `birthDate: null`. |
 | Spieler endgültig löschen | Nur durch den Betreiber auf Anfrage (DSGVO), nicht in der App. Trainer entfernen Spieler aus dem Kader; Spieler ohne Team löscht der tägliche Aufräumjob. |
 | Kader übernehmen | Spieler eines anderen Teams lassen sich gesammelt übernehmen, mit Rückennummer und Position, ohne Bewertungen. Das Profil wird über die `playerId` geteilt, nicht kopiert. |
 | Termine ohne Uhrzeit | Termine (Spieltage und Trainings) haben nur ein Datum. |
@@ -140,7 +140,7 @@ Der Reiter `Kader` zeigt die Spieler des aktiven Teams und dient zum Hinzufügen
 **Kaderliste**
 
 - Kopfzeile mit Anzahl der Spieler, z. B. „18 Spieler (16 aktiv)“, und den Buttons **Spieler hinzufügen** und **Aus anderem Team übernehmen**.
-- Die aktiven Spieler sind nach Position gruppiert: TW, AB, MF, ST, AR (Allrounder), danach „Ohne Position“. Innerhalb einer Gruppe wird nach Name, dann Vorname sortiert.
+- Die aktiven Spieler sind nach Position gruppiert: TW, AB, MF, ST, AR (Allrounder), danach „Ohne Position“. Innerhalb einer Gruppe wird nach Name, dann Vorname sortiert; ein Spieler ohne Namen steht überall unter seinem Vornamen.
 - Inaktive Spieler stehen ausgegraut in einer eigenen Gruppe „Inaktiv“ am Ende der Liste, gleich sortiert.
 - Jeder Eintrag zeigt Foto (zugeschnitten, sonst Platzhalter), Rückennummer, Vorname und Name, Jahrgang und starken Fuß.
 - Haben mehrere Spieler dieselbe Rückennummer, zeigt die Liste bei ihnen einen Hinweis „Nummer doppelt vergeben“.
@@ -169,13 +169,13 @@ Findet die Suche den Spieler nicht, legt **Neuen Spieler anlegen** ihn an:
 |---|---|---|
 | Foto | nein | wie beim Wappen: im Frontend zuschneiden, Original und Zuschnitt als JPEG bis 5 MB |
 | Vorname | ja | nach Entfernen von Leerzeichen am Rand 1–50 Zeichen |
-| Name | ja | nach Entfernen von Leerzeichen am Rand 1–50 Zeichen |
-| Geburtsdatum | ja | gültiges Datum, nicht in der Zukunft |
+| Name | nein | nach Entfernen von Leerzeichen am Rand höchstens 50 Zeichen |
+| Geburtsdatum | nein | gültiges Datum, nicht in der Zukunft |
 | Starker Fuß | nein | rechts, links, beide |
 | Rückennummer | nein | ganze Zahl 1–99 |
 | Position | nein | TW, AB, MF, ST, AR (Allrounder) |
 
-Gibt es bereits einen Spieler mit gleichem Vorname, Name und Geburtsdatum, zeigt das Frontend einen Hinweis und bietet an, diesen stattdessen hinzuzufügen. Anlegen bleibt trotzdem möglich.
+Gibt es bereits einen Spieler mit gleichem Vorname und Name und weicht das Geburtsdatum nicht ab (gleich oder bei einem der beiden unbekannt), zeigt das Frontend einen Hinweis und bietet an, diesen stattdessen hinzuzufügen. Anlegen bleibt trotzdem möglich.
 
 **Ablauf im Backend (neuer Spieler)**
 
@@ -1516,8 +1516,8 @@ Die IDs der alten App sind kurze Zeichenketten. Sie werden nur während des Impo
 
 | Alt | Neu |
 |---|---|
-| `first`, `last` | Vorname, Name; ein leerer Nachname wird zu `?` und in der App nachgetragen, das Skript nennt die Anzahl |
-| `birth` (`JJJJ-MM-TT`, evtl. leer) | Geburtsdatum; leer bleibt leer und wird in der App nachgetragen |
+| `first`, `last` | Vorname, Name; ein leerer Name bleibt leer |
+| `birth` (`JJJJ-MM-TT`, evtl. leer) | Geburtsdatum; leer bleibt leer |
 | `foot`: `rechts`, `links`, `beide` | starker Fuß `right`, `left`, `both` |
 | `nr` (Text, evtl. leer) | Rückennummer als Zahl, leer = keine |
 | `pos`: `TW`, `AB`, `MF`, `ST`, leer | Position, leer = keine |
