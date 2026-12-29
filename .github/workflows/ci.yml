@@ -207,6 +207,8 @@ jobs:
           curl --fail --silent --show-error --retry 30 --retry-delay 2 --retry-all-errors http://localhost:8080/api/v1/health
           test "$(curl --fail --silent http://localhost:8080/api/v1/version | jq -r .version)" = "$VERSION"
           docker exec backend sh -c 'test "$(id -un)" = node && touch /data/schreibtest && rm /data/schreibtest'
+          echo '{"app":"kaderblick","db":{"version":1,"teams":[{"id":"t1","name":"CI","season":"2026/27"}],"players":[],"matches":[]}}' \
+            | docker exec --interactive backend node dist/cli/import.js -
 
       - name: Image-Tags des Frontends bestimmen
         id: meta-frontend
