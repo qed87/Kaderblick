@@ -84,6 +84,22 @@ curl.exe -b cookies.txt http://localhost:8080/api/v1/me
 
 Das Session-Cookie ist als `Secure` markiert. Browser und `curl` senden es an `http://localhost` trotzdem mit, `Invoke-WebRequest` aus PowerShell dagegen nicht. Dort schlägt jede Anfrage nach der Anmeldung mit `401` fehl.
 
+## Daten der bisherigen App importieren
+
+Das Skript übernimmt eine Exportdatei der bisherigen App (Spezifikation, Abschnitt 8.3). Es braucht dieselben Umgebungsvariablen wie das Backend, lokal aus der `.env`:
+
+```sh
+npm run import -- C:/kaderblick-dev/Kaderblick_Backup.json
+```
+
+Auf dem Server, im Verzeichnis der Kaderblick-Compose:
+
+```sh
+docker compose exec -T kaderblick-backend node dist/cli/import.js - < Kaderblick_Backup.json
+```
+
+Die Exportdatei enthält personenbezogene Daten: nie einchecken und nach dem Import löschen.
+
 ## Tests
 
 ```sh

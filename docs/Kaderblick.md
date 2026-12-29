@@ -1516,13 +1516,13 @@ Die IDs der alten App sind kurze Zeichenketten. Sie werden nur während des Impo
 
 | Alt | Neu |
 |---|---|
-| `first`, `last` | Vorname, Name |
+| `first`, `last` | Vorname, Name; ein leerer Nachname wird zu `?` und in der App nachgetragen, das Skript nennt die Anzahl |
 | `birth` (`JJJJ-MM-TT`, evtl. leer) | Geburtsdatum; leer bleibt leer und wird in der App nachgetragen |
 | `foot`: `rechts`, `links`, `beide` | starker Fuß `right`, `left`, `both` |
 | `nr` (Text, evtl. leer) | Rückennummer als Zahl, leer = keine |
 | `pos`: `TW`, `AB`, `MF`, `ST`, leer | Position, leer = keine |
 | `active` | aktiv bzw. inaktiv |
-| `images[<playerId>_orig]`, `images[<playerId>]` | `photo.jpg` (Original) und `photo-cropped.jpg` (Zuschnitt) |
+| `images[<playerId>_orig]`, `images[<playerId>]` | `photo.jpg` (Original) und `photo-cropped.jpg` (Zuschnitt); fehlt eines, steht das andere für beide |
 | `notes` | entfällt; das neue Modell kennt keine Notizen zu Spielern |
 | `crop`, `photo` | entfallen (der Zuschnitt liegt bereits als Bild vor) |
 
@@ -1543,7 +1543,7 @@ Die IDs der alten App sind kurze Zeichenketten. Sie werden nur während des Impo
 | Alt | Neu |
 |---|---|
 | `date`, `dur`, `topic` | Datum, Dauer, Thema |
-| `focus` (deutsche Namen) | Schwerpunkte, z. B. `Technik` → `technique`, `Taktik` → `tactics`, `Spielform` → `smallSidedGames` (siehe [6.2.6](#626-feldwerte)) |
+| `focus`: `Technik`, `Taktik`, `Kondition`, `Torschuss`, `Spielform`, `Athletik`, `Standards`, `Torwart` | Schwerpunkte `technique`, `tactics`, `fitness`, `shooting`, `smallSidedGames`, `athletics`, `setPieces`, `goalkeeping` (siehe [6.2.6](#626-feldwerte)) |
 | `notes` | Notiz, leer = keine |
 
 **Bewertungen** (`ratings[<terminId>][<spielerId>]`)
@@ -1559,27 +1559,33 @@ Die IDs der alten App sind kurze Zeichenketten. Sie werden nur während des Impo
 | `yel`, `yr`, `red` | Karten Gelb, Gelb-Rot, Rot; nur Spieltage, nur `true` wird übernommen |
 | `comment` | Kommentar, leer = keiner |
 
-Leistungswerte werden nur übernommen, wenn die Leistung zählt (Startelf, Eingewechselt, Anwesend, Verspätet). Werte bei anderen Status sowie Tore, Karten usw. bei Trainings werden verworfen.
+Leistungswerte werden nur übernommen, wenn die Leistung zählt (Startelf, Eingewechselt, Anwesend, Verspätet). Werte bei anderen Status sowie Tore, Karten usw. bei Trainings werden verworfen. Bewertungen zu Terminen oder Spielern, die es in der Datei nicht (mehr) gibt, werden nicht übernommen; das Skript nennt ihre Anzahl.
 
 `current` (aktives Team der alten App) entfällt; jeder Trainer wählt nach dem Import sein aktives Team selbst bzw. erhält das nächste verfügbare (siehe [4.1.2](#412-aktives-team-nach-der-anmeldung)).
 
 #### 8.3.3 Ablauf
 
-1. Die Exportdatei in den Backend-Container kopieren, z. B. `docker cp Kaderblick_Backup_20261110.json kaderblick-backend:/tmp/`.
-2. Das Import-Skript starten: `docker exec kaderblick-backend node cli/import.js /tmp/Kaderblick_Backup_20261110.json`.
+1. Ein Backup auslösen (siehe [8.2](#82-backups)).
+2. Das Import-Skript auf dem Server im Verzeichnis der Kaderblick-Compose starten. Mit `-` liest es die Exportdatei von der Standardeingabe, sodass keine Kopie im Container entsteht. Das Backend läuft dabei weiter:
+
+   ```sh
+   docker compose exec -T kaderblick-backend node dist/cli/import.js - < Kaderblick_Backup_20261110.json
+   ```
+
 3. Das Skript prüft die ganze Datei mit einem Zod-Schema (`app = "kaderblick"`, `version = 1`, Felder und Werte wie oben). Bei Fehlern bricht es ab, ohne etwas zu schreiben, und nennt die fehlerhaften Stellen ohne personenbezogene Inhalte.
-4. Gibt es für ein Team der Datei bereits ein nicht gelöschtes Team mit gleichem Namen und gleicher Saison, bricht das Skript vor dem Schreiben ab. So kann eine Datei nicht versehentlich doppelt importiert werden.
+4. Vor dem ersten Schreiben prüft das Skript alle Teams der Datei:
+   - Gibt es bereits ein nicht gelöschtes Team mit gleichem Namen und gleicher Saison, bricht es ab. So kann eine Datei nicht versehentlich doppelt importiert werden.
+   - Alle Daten durchlaufen einmal die Geschäftsmethoden, ohne dass etwas gespeichert wird. Verstößt ein Datensatz gegen eine Regel aus [5.2](#52-invarianten-und-regeln) (z. B. Note außerhalb des Bereichs), bricht das Skript ab und nennt Termin- und Spieler-ID der alten App.
 5. Je Team:
    1. neue `teamId` vergeben (siehe [5.1.3](#513-vergabe-der-team-nummer)), `Team.create` und `TeamCreated` speichern;
    2. Wappen und Trainerangabe als Dateien schreiben;
    3. für jeden Spieler eine neue `playerId` vergeben, Profil und Fotos schreiben;
    4. über die normalen Geschäftsmethoden Kader, Termine und Bewertungen erzeugen (`addPlayer`, `scheduleMatch`, `recordResult`, `scheduleTraining`, `recordParticipation`, `recordAttendance`, `gradePerformance`, …) und Notizen bzw. Kommentare zuerst als Dateien schreiben. Spieler mit `active = false` werden erst danach inaktiv gesetzt, weil inaktive Spieler nicht bewertet werden können;
-   5. alle Events des Teams in einem Schreibvorgang speichern.
-6. Verstößt ein Datensatz gegen eine Regel aus [5.2](#52-invarianten-und-regeln) (z. B. Note außerhalb des Bereichs), bricht der Import des Teams ab und nennt Termin- und Spieler-ID der alten App.
-7. Am Ende nennt das Skript je Team die neue `teamId` und die Anzahl importierter Spieler, Spieltage, Trainings und Bewertungen.
-8. Die Exportdatei im Container und überall sonst löschen: Sie enthält personenbezogene Daten.
+   5. alle Events des Teams speichern, in Teilen von höchstens 1000 Events: KurrentDB nimmt höchstens 1 MB je Schreibvorgang an, eine Saison ist größer.
+6. Am Ende nennt das Skript je Team die neue `teamId` und die Anzahl importierter Spieler, Spieltage, Trainings und Bewertungen.
+7. Die Exportdatei auf dem Server und überall sonst löschen: Sie enthält personenbezogene Daten.
 
-Schlägt der Import eines Teams nach Schritt 5.1 fehl, wird das unvollständige Team in der App gelöscht und die Datei nach Korrektur erneut importiert. Verwaiste Dateien räumen die Aufräumjobs auf.
+Scheitert das Speichern mittendrin (z. B. volle Platte), nennt das Skript das unvollständige und die schon importierten Teams. Sie werden in der App gelöscht, danach wird die Datei erneut importiert. Das letzte Team lässt sich nicht löschen; dann vorher ein leeres Team anlegen oder das Backup zurückspielen. Verwaiste Dateien räumen die Aufräumjobs auf.
 
 ### 8.4 Spieler auf Anfrage löschen
 

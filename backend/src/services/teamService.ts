@@ -1,6 +1,5 @@
 import { err, ok, type Result } from 'neverthrow';
 import type { DomainError } from '../domain/errors.ts';
-import { Team } from '../domain/team.ts';
 import { unlessEditConflict } from '../domain/values.ts';
 import type { ReadModels } from '../projections/readModels.ts';
 import type { TeamSummary } from '../projections/teamReadModel.ts';
@@ -10,7 +9,7 @@ import type { TeamFiles } from '../repositories/teamFiles.ts';
 import type { Revision, TeamRepository, TeamRepositoryError } from '../repositories/teamRepository.ts';
 import type { TeamId, TrainerId } from '../schemas/ids.ts';
 import type { ServiceLog } from './serviceLog.ts';
-import type { TeamWritten, WaitForRevision } from './teamWrites.ts';
+import { saveNewTeam, type TeamWritten, type WaitForRevision } from './teamWrites.ts';
 import { blankToNull } from './texts.ts';
 
 /** Regeln, die mehrere Teams betreffen; der Service prüft sie über die Team-Übersicht (5.2). */
@@ -117,28 +116,11 @@ export class TeamService {
   async createTeam(trainerId: TrainerId, input: NewTeam, crest?: ImagePair): Promise<Result<CreatedTeam, TeamWriteError>> {
     if (this.#overview.hasActiveTeamNamed(input.name.trim(), input.season)) return err({ type: 'DuplicateTeam' });
 
-    // `TeamCreated` unter der nächsten freien Nummer speichern (5.1.3)
-    const tier = blankToNull(input.tier);
-    let teamId = this.#overview.lastTeamId() + 1;
-    let retried = false;
-    let written: TeamWritten;
-    for (;;) {
-      const created = Team.create({ teamId, name: input.name, season: input.season, tier });
-      if (created.isErr()) return err(created.error);
-      const saved = await this.#repository.save(teamId, created.value, null);
-      if (saved.isOk()) {
-        written = await this.#waitFor(teamId, saved.value);
-        break;
-      }
-      if (saved.error.type === 'StreamDeleted') {
-        teamId += 1; // endgültig gelöschte Nummer überspringen, so oft wie nötig
-      } else if (saved.error.type === 'ConcurrencyConflict' && !retried) {
-        teamId += 1; // ein anderer Trainer war schneller: einmal die nächste Nummer
-        retried = true;
-      } else {
-        return err(saved.error);
-      }
-    }
+    const { name, season } = input;
+    const created = await saveNewTeam(this.#repository, this.#overview.lastTeamId(), { name, season, tier: blankToNull(input.tier) });
+    if (created.isErr()) return err(created.error);
+    const { teamId } = created.value;
+    let written = await this.#waitFor(teamId, created.value.revision);
     const warnings: CreateWarning[] = [];
 
     if (crest) {
