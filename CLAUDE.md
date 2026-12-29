@@ -13,6 +13,8 @@ Diese Datei gibt Claude Code Kontext für die Arbeit in diesem Repository. Detai
 - **Fehlerbehandlung:** Result-Types mit [neverthrow](https://github.com/supermacro/neverthrow)
 - **Logging:** Der in Fastify integrierte Pino-Logger (`fastify.log` bzw. `request.log`), kein `console.log` im Anwendungscode
 
+Das Frontend liegt in `frontend/` und hat eine eigene `frontend/CLAUDE.md`. Alles Folgende beschreibt das Backend in `backend/`.
+
 ## Projektstruktur (Richtwert)
 
 ```
