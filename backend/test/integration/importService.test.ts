@@ -18,6 +18,8 @@ import { emptyRating, exportFile } from '../helpers/exportFile.ts';
 
 // Läuft gegen eine echte KurrentDB, lokal aus compose.dev.yaml: `npm run test:integration`.
 const url = process.env.KADERBLICK_KURRENTDB_URL ?? 'kurrentdb://localhost:2113?tls=false';
+/** Eigener Nummernbereich: „höchste Nummer + 1“ träfe die Teams der Tests, die gleichzeitig laufen. */
+const lastTeamId = 2_000_000_000 + (Date.now() % 1_000_000_000);
 const PLAYERS = 25;
 const TRAININGS = 80;
 
@@ -43,14 +45,16 @@ it('importiert eine ganze Saison und lehnt dieselbe Datei danach ab', async () =
   const files = new NodeFileStore(dataDir);
   const log = { info: () => undefined, error: () => undefined };
   const readModels = async () => (await currentReadModels(kurrentTeamEventSubscriber(client), log))._unsafeUnwrap();
-  const importTeams = async (teams: ReturnType<typeof season>) =>
-    new ImportService({
+  const importTeams = async (teams: ReturnType<typeof season>) => {
+    const overview = await readModels();
+    return new ImportService({
       repository: new KurrentTeamRepository(client),
-      overview: await readModels(),
+      overview: { hasActiveTeamNamed: (name, year) => overview.hasActiveTeamNamed(name, year), lastTeamId: () => lastTeamId },
       teamFiles: new TeamFiles(files),
       playerFiles: new PlayerFiles(files),
       appointmentFiles: new AppointmentFiles(files),
     }).importTeams(teams);
+  };
 
   try {
     const teams = season();
