@@ -196,7 +196,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.value }}
         run: |
           echo "{\"Trainer\":{\"ci@example.org\":{\"Name\":\"CI\",\"AccessKey\":\"$(openssl rand -hex 32)\"}}}" > "$RUNNER_TEMP/trainers.json"
-          docker run --detach --name backend --network host \
+          docker run --detach --name backend --network host --user 1002:1002 \
             --volume "$RUNNER_TEMP/trainers.json:/config/trainers.json:ro" --volume kaderblick-data:/data \
             --env KADERBLICK_TRAINERS_FILE=/config/trainers.json \
             --env KADERBLICK_SESSION_KEY="$(openssl rand -hex 32)" \
@@ -206,7 +206,7 @@ jobs:
           trap 'docker logs backend' EXIT
           curl --fail --silent --show-error --retry 30 --retry-delay 2 --retry-all-errors http://localhost:8080/api/v1/health
           test "$(curl --fail --silent http://localhost:8080/api/v1/version | jq -r .version)" = "$VERSION"
-          docker exec backend sh -c 'test "$(id -un)" = node && touch /data/schreibtest && rm /data/schreibtest'
+          docker exec backend sh -c 'test "$(id -u)" = 1002 && touch /data/schreibtest && rm /data/schreibtest'
           echo '{"app":"kaderblick","db":{"version":1,"teams":[{"id":"t1","name":"CI","season":"2026/27"}],"players":[],"matches":[]}}' \
             | docker exec --interactive backend node dist/cli/import.js -
 
@@ -238,13 +238,13 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.value }}
         run: |
-          docker run --detach --name frontend --publish 8081:8080 kaderblick-frontend:ci
+          docker run --detach --name frontend --user 1002:1002 --publish 8081:8080 kaderblick-frontend:ci
           trap 'docker logs frontend' EXIT
           curl --fail --silent --show-error --retry 10 --retry-delay 1 --retry-all-errors http://localhost:8081/ | grep -q '<div id="root">'
           # Jede Ansicht lässt sich direkt öffnen, mit Sicherheits-Headern.
           curl --fail --silent --show-error --include http://localhost:8081/termine/spieltage | tee /dev/stderr | grep -qi '^content-security-policy:'
           docker exec frontend grep -rqF "$VERSION" /usr/share/nginx/html/assets
-          test "$(docker exec frontend id -u)" != 0
+          test "$(docker exec frontend id -u)" = 1002
 
       - name: An der Container Registry anmelden
         if: github.event_name != 'pull_request'
