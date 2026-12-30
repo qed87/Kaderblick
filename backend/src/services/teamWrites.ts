@@ -1,5 +1,6 @@
 import { err, ok, type Result } from 'neverthrow';
-import type { Team } from '../domain/team.ts';
+import type { DomainError } from '../domain/errors.ts';
+import { type CreateTeam, Team } from '../domain/team.ts';
 import type { Revision, TeamRepository, TeamRepositoryError } from '../repositories/teamRepository.ts';
 import type { TeamId } from '../schemas/ids.ts';
 
@@ -10,6 +11,30 @@ export type TeamWritten = { revision: Revision; projectionPending: boolean };
 export type WaitForRevision = (teamId: TeamId, revision: Revision) => Promise<boolean>;
 
 export type TeamWriteDependencies = { repository: TeamRepository; waitForRevision: WaitForRevision };
+
+/**
+ * Speichert `TeamCreated` unter der nächsten freien Nummer nach `lastTeamId` (5.1.3). Endgültig
+ * gelöschte Nummern werden übersprungen, so oft wie nötig; war ein anderer schneller, folgt einmal
+ * die nächste Nummer.
+ */
+export async function saveNewTeam(
+  repository: TeamRepository,
+  lastTeamId: number,
+  input: Omit<CreateTeam, 'teamId'>,
+): Promise<Result<{ teamId: TeamId; revision: Revision }, DomainError | TeamRepositoryError>> {
+  let teamId = lastTeamId + 1;
+  let retried = false;
+  for (;;) {
+    const created = Team.create({ teamId, ...input });
+    if (created.isErr()) return err(created.error);
+    const saved = await repository.save(teamId, created.value, null);
+    if (saved.isOk()) return ok({ teamId, revision: saved.value });
+
+    if (saved.error.type === 'ConcurrencyConflict' && !retried) retried = true;
+    else if (saved.error.type !== 'StreamDeleted') return err(saved.error);
+    teamId += 1;
+  }
+}
 
 /** Ob nach dem Aufruf der Geschäftsmethoden etwas zu speichern ist. */
 export type Change = 'changed' | 'unchanged';

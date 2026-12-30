@@ -10,7 +10,7 @@ Feature: Creating a new player
       | 1      | U19  | 2026_27 |
     And "max.muster@example.org" is logged in
 
-  Rule: First name, last name and date of birth are required
+  Rule: Only the first name is required
 
     Scenario: A complete player is added
       When the trainer creates a player for team 1 with the date of birth "2012-01-01"
@@ -18,8 +18,17 @@ Feature: Creating a new player
       When the trainer lists the squad of team 1
       Then the response status is 200
 
-    Scenario: A player without a date of birth is rejected
-      When the trainer creates a player for team 1 without a date of birth
+    Scenario: A player with only a first name is added
+      When the trainer creates a player for team 1 with only the first name "Kim"
+      Then the response status is 201
+      When the trainer lists the squad of team 1
+      Then the squad is:
+        | firstName | lastName | birthDate |
+        | Kim       | ""       |           |
+      And the profile statuses in the squad are "ok"
+
+    Scenario: A player without a first name is rejected
+      When the trainer creates a player for team 1 with only the first name " "
       Then the response is an error "ValidationError" with status 400
 
     Scenario: A date of birth in the future is rejected
@@ -29,13 +38,6 @@ Feature: Creating a new player
     Scenario: A name with more than 50 characters is rejected
       When the trainer creates a player for team 1 with a last name of 51 characters
       Then the response is an error "ValidationError" with status 400
-
-    Scenario: An imported player without a date of birth stays readable
-      Given team 1 has the squad "Anna"
-      And the profile of "Anna" was imported without a date of birth
-      When the trainer lists the squad of team 1
-      Then the last names in the squad are "Anna"
-      And the profile statuses in the squad are "ok"
 
   Rule: A damaged profile does not hide the rest of the squad
 

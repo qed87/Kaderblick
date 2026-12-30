@@ -11,7 +11,7 @@ import { Empty } from '../../ui/View.tsx';
 type Group = 'match' | 'training';
 type PlayerColumn = Column<PlayerStatistics>;
 
-const NAME: PlayerColumn = { key: 'name', label: 'Spieler', value: ({ lastName, firstName }) => `${lastName} ${firstName}`, ascending: true };
+const NAME: PlayerColumn = { key: 'name', label: 'Spieler', value: ({ lastName, firstName }) => `${lastName} ${firstName}`.trim(), ascending: true };
 
 function averageColumn(key: string, label: string, average: (player: PlayerStatistics) => Average, ascending: boolean): PlayerColumn {
   return { key, label, value: (player) => average(player).value, show: (player) => formatAverage(average(player)), ascending };

@@ -111,7 +111,7 @@ function AddExisting({ teamId, player, onBack, onClose }: StepProps & { player: 
 function CreatePlayer({ teamId, search, onBack, onClose, onSelect }: StepProps & { search: string; onSelect: (player: FoundPlayer) => void }) {
   // Der Suchtext ist meist schon der Name.
   const [first = '', ...rest] = search.trim().split(/\s+/);
-  const form = useProfileDraft(rest.length > 0 ? { firstName: first, lastName: rest.join(' ') } : { lastName: first });
+  const form = useProfileDraft({ firstName: first, lastName: rest.join(' ') });
   const squadData = useSquadData();
   const [photo, setPhoto] = useState<ImagePair | null>(null);
   const { busy, submit, alert } = useSubmit(onClose);
@@ -120,7 +120,8 @@ function CreatePlayer({ teamId, search, onBack, onClose, onSelect }: StepProps &
   const sameName = usePlayerSearch(useDebounced(`${firstName.trim()} ${lastName.trim()}`.trim()), teamId);
   const twin = sameName.data?.find(
     (player) =>
-      player.birthDate === birthDate &&
+      // Ein unbekanntes Geburtsdatum spricht nicht dagegen, dass es derselbe Spieler ist.
+      (birthDate === '' || player.birthDate === null || player.birthDate === birthDate) &&
       player.firstName.toLocaleLowerCase('de') === firstName.trim().toLocaleLowerCase('de') &&
       player.lastName.toLocaleLowerCase('de') === lastName.trim().toLocaleLowerCase('de'),
   );

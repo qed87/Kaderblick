@@ -8,7 +8,7 @@ import { type Column, SortableTable } from '../../ui/SortableTable.tsx';
 import { Empty } from '../../ui/View.tsx';
 
 const COLUMNS: readonly [Column<PlayerStatistics>, ...Column<PlayerStatistics>[]] = [
-  { key: 'name', label: 'Spieler', value: ({ lastName, firstName }) => `${lastName} ${firstName}`, ascending: true },
+  { key: 'name', label: 'Spieler', value: ({ lastName, firstName }) => `${lastName} ${firstName}`.trim(), ascending: true },
   {
     key: 'participation',
     label: 'Beteiligung',

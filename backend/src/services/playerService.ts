@@ -6,7 +6,7 @@ import type { FileStoreError } from '../repositories/fileStore.ts';
 import type { ImagePair, ImageVariant } from '../repositories/jpeg.ts';
 import type { DisplayedProfile, PlayerFiles, PlayerFilesError } from '../repositories/playerFiles.ts';
 import type { PlayerId, TeamId } from '../schemas/ids.ts';
-import type { PlayerProfile } from '../schemas/playerProfile.ts';
+import { byName, type PlayerProfile } from '../schemas/playerProfile.ts';
 import type { ServiceLog } from './serviceLog.ts';
 import { readPlayers } from './squadPlayers.ts';
 import type { PlayerNotFoundError } from './squadService.ts';
@@ -71,7 +71,7 @@ export class PlayerService {
         const names = [`${firstName} ${lastName}`, `${lastName} ${firstName}`];
         return profileStatus === 'ok' && names.some((name) => name.toLocaleLowerCase('de').includes(wanted));
       })
-      .sort((a, b) => a.lastName.localeCompare(b.lastName, 'de') || a.firstName.localeCompare(b.firstName, 'de'));
+      .sort(byName);
 
     return ok(
       found.map((player) => ({

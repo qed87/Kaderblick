@@ -59,13 +59,18 @@ Feature: Editing the profile of a player
         | field     | previous     | value        |
         | firstName | "Lena"       | " "          |
         | birthDate | "2012-01-01" | "2999-01-01" |
-        | birthDate | "2012-01-01" | null         |
 
-    Scenario: A missing date of birth of an imported player can be added
-      Given team 1 has the squad "Anna"
-      And the profile of "Anna" was imported without a date of birth
-      When the trainer changes the profile field "birthDate" of "Anna" from null to "2012-01-01"
+    Scenario Outline: Last name and date of birth can be removed and added again
+      Given team 1 has the player "Lena" "Brandt"
+      When the trainer changes the profile field "<field>" of "Brandt" from <value> to <empty>
       Then the response status is 200
+      When the trainer changes the profile field "<field>" of "Brandt" from <empty> to <value>
+      Then the response status is 200
+
+      Examples:
+        | field     | value        | empty |
+        | lastName  | "Brandt"     | ""    |
+        | birthDate | "2012-01-01" | null  |
 
     Scenario: A deleted player cannot be edited
       Given team 1 has the player "Lena" "Brandt"

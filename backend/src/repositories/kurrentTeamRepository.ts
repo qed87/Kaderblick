@@ -8,7 +8,7 @@ import {
   WrongExpectedVersionError,
 } from '@kurrent/kurrentdb-client';
 import { okAsync, ResultAsync } from 'neverthrow';
-import { teamEventMetadata } from '../domain/events.ts';
+import { type TeamEvent, teamEventMetadata } from '../domain/events.ts';
 import type { Team } from '../domain/team.ts';
 import type { TeamId } from '../schemas/ids.ts';
 import {
@@ -52,6 +52,13 @@ function appendError(teamId: TeamId, error: unknown): TeamRepositoryError {
   return { type: 'EventStoreError', message: messageOf(error) };
 }
 
+/**
+ * Höchstens so viele Events je Schreibvorgang. KurrentDB nimmt höchstens 1 MB auf einmal an
+ * (`MaxAppendSize`); ein Event hat mit Metadaten einige hundert Byte. Darüber kommt nur der Import
+ * (8.3): Er schreibt eine ganze Saison.
+ */
+export const MAX_EVENTS_PER_APPEND = 1000;
+
 /** `TeamRepository` auf KurrentDB: ein Stream `team-{teamId}` je Team (5.1.2). */
 export class KurrentTeamRepository implements TeamRepository {
   readonly #client: KurrentDBClient;
@@ -69,14 +76,24 @@ export class KurrentTeamRepository implements TeamRepository {
   save(teamId: TeamId, team: Team, expectedRevision: Revision | null): ResultAsync<Revision, TeamRepositoryError> {
     const events = team.pendingEvents;
     if (events.length === 0 && expectedRevision !== null) return okAsync(expectedRevision);
-    return ResultAsync.fromPromise(
-      this.#client.appendToStream(
+    return ResultAsync.fromPromise(this.#append(teamId, events, expectedRevision), (error) => appendError(teamId, error));
+  }
+
+  /** Schreibt in Teilen; jeder erwartet die Revision, die der vorige hinterlassen hat. */
+  async #append(teamId: TeamId, events: readonly TeamEvent[], expectedRevision: Revision | null): Promise<Revision> {
+    // Optimistisches Sperren: nie ANY für den Stream eines Aggregates.
+    let streamState: Revision | typeof NO_STREAM = expectedRevision ?? NO_STREAM;
+    let start = 0;
+    for (;;) {
+      const part = events.slice(start, start + MAX_EVENTS_PER_APPEND);
+      const { nextExpectedRevision } = await this.#client.appendToStream(
         teamStreamName(teamId),
-        events.map((event) => jsonEvent({ type: event.type, data: event.data, metadata: teamEventMetadata })),
-        // Optimistisches Sperren: nie ANY für den Stream eines Aggregates.
-        { streamState: expectedRevision ?? NO_STREAM },
-      ),
-      (error) => appendError(teamId, error),
-    ).map((result) => result.nextExpectedRevision);
+        part.map((event) => jsonEvent({ type: event.type, data: event.data, metadata: teamEventMetadata })),
+        { streamState },
+      );
+      start += part.length;
+      if (start >= events.length) return nextExpectedRevision;
+      streamState = nextExpectedRevision;
+    }
   }
 }

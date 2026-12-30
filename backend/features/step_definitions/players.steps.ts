@@ -170,7 +170,7 @@ Then('the players found are {string}', function (this: KaderblickWorld, expected
 });
 
 Then('the full names found are {string}', function (this: KaderblickWorld, expected: string) {
-  const found = this.response.json<FoundPlayer[]>().map((player) => `${player.firstName} ${player.lastName}`);
+  const found = this.response.json<FoundPlayer[]>().map((player) => `${player.firstName} ${player.lastName}`.trim());
   assert.deepEqual(found, names(expected));
 });
 

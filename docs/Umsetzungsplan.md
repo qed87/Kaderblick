@@ -161,7 +161,7 @@ Ergänzend zu `CLAUDE.md` und `.claude/rules/`:
 
 ### Schritt 16 – Migration
 
-- `cli/import.js` nach 8.3: Zod-Schema der Exportdatei, Zuordnung der Felder, Abbruch bei Duplikaten, Import über die Geschäftsmethoden
+- `src/cli/import.ts` (im Image `dist/cli/import.js`) nach 8.3: Zod-Schema der Exportdatei, Zuordnung der Felder, Abbruch bei Duplikaten, Import über die Geschäftsmethoden
 - Features mit einer künstlichen Exportdatei (keine echten Daten)
 - **Review-Fokus:** Zuordnungstabellen aus 8.3.2
 

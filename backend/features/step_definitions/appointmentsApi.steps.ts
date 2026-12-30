@@ -42,11 +42,6 @@ Given('team 1 has the squad {string}', async function (this: KaderblickWorld, pl
   }
 });
 
-Given('the profile of {string} was imported without a date of birth', async function (this: KaderblickWorld, name: string) {
-  const profile = { firstName: 'Test', lastName: name, birthDate: null, strongFoot: null };
-  (await new PlayerFiles(this.files).writeProfile(this.team.playerId(name), profile))._unsafeUnwrap();
-});
-
 Given('the profile of {string} is damaged', async function (this: KaderblickWorld, name: string) {
   (await this.files.write(['player', this.team.playerId(name), 'profile.json'], '{ damaged'))._unsafeUnwrap();
 });
@@ -208,8 +203,8 @@ When('the trainer creates a player for team 1 with the date of birth {string}', 
   await createPlayer(this, { birthDate });
 });
 
-When('the trainer creates a player for team 1 without a date of birth', async function (this: KaderblickWorld) {
-  await createPlayer(this, { birthDate: null });
+When('the trainer creates a player for team 1 with only the first name {string}', async function (this: KaderblickWorld, firstName: string) {
+  await createPlayer(this, { firstName, lastName: '', birthDate: null });
 });
 
 When('the trainer creates a player for team 1 with a last name of {int} characters', async function (this: KaderblickWorld, length: number) {

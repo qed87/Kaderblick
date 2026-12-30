@@ -1,5 +1,5 @@
 import { type HTMLAttributes, type ReactNode, type Ref, useId, useImperativeHandle, useState } from 'react';
-import type { Check } from '../lib/validation.ts';
+import { type Check, INCOMPLETE_DATE } from '../lib/validation.ts';
 import { Icon } from './Icon.tsx';
 import { type SaveStatus, useSavedField } from './useSavedField.ts';
 
@@ -57,7 +57,8 @@ type TextInputProps = InputOptions & {
   label: string;
   value: string;
   onChange: (value: string) => void;
-  onBlur?: () => void;
+  /** `incomplete`: Ein Datum ist nur teilweise eingegeben; `value` ist dann leer. */
+  onBlur?: (incomplete: boolean) => void;
   error?: string | null;
   status?: SaveStatus;
 };
@@ -66,16 +67,23 @@ type TextInputProps = InputOptions & {
 export function TextInput(props: TextInputProps) {
   const { label, value, onChange, onBlur, error, status, hint, type = 'text', multiline, suggestions, ...rest } = props;
   const id = useId();
-  const common = { id, value, onBlur, 'aria-invalid': Boolean(error), autoComplete: 'off', ...rest };
+  const common = { id, value, 'aria-invalid': Boolean(error), autoComplete: 'off', ...rest };
   return (
     <Field label={label} id={id} error={error ?? null} hint={hint} {...(status ? { status } : {})}>
       {multiline ? (
-        <textarea rows={4} {...common} inputMode={undefined} onChange={(event) => onChange(event.target.value)} />
+        <textarea
+          rows={4}
+          {...common}
+          inputMode={undefined}
+          onBlur={() => onBlur?.(false)}
+          onChange={(event) => onChange(event.target.value)}
+        />
       ) : (
         <input
           type={type}
           list={suggestions ? `${id}-list` : undefined}
           {...common}
+          onBlur={(event) => onBlur?.(event.target.validity.badInput)}
           onChange={(event) => onChange(event.target.value)}
         />
       )}
@@ -132,7 +140,11 @@ export function SavedText<T>(props: SavedTextProps<T>) {
         setInvalid(null);
         field.edit(next);
       }}
-      onBlur={() => void flush()}
+      onBlur={(incomplete) => {
+        // Sonst löschte ein halb eingegebenes Datum das gespeicherte.
+        if (incomplete) setInvalid(INCOMPLETE_DATE);
+        else void flush();
+      }}
     />
   );
 }

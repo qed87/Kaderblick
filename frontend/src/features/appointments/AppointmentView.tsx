@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { isApiError } from '../../api/client.ts';
 import { save, useMatch, useTraining } from '../../api/queries.ts';
 import type { Attendance, MatchRating, Participation, TrainingRating } from '../../api/types.ts';
-import { formatDay, formatGrade } from '../../lib/format.ts';
+import { formatDay, formatGrade, fullName } from '../../lib/format.ts';
 import { ATTENDANCES, CARDS, PARTICIPATIONS } from '../../lib/labels.ts';
 import { messageFor } from '../../lib/messages.ts';
 import { groupSquad } from '../../lib/squad.ts';
@@ -39,7 +39,7 @@ function QuickStatus({ path, rating }: { path: string; rating: Rating }) {
   return (
     <div className="quick-status">
       <Choice
-        name={`${match ? 'Einsatz' : 'Anwesenheit'} von ${rating.firstName} ${rating.lastName}: ${saved.draft === null ? 'nicht erfasst' : names[saved.draft] ?? ''}`}
+        name={`${match ? 'Einsatz' : 'Anwesenheit'} von ${fullName(rating)}: ${saved.draft === null ? 'nicht erfasst' : names[saved.draft] ?? ''}`}
         labels={labels}
         titles={names}
         value={saved.draft}
