@@ -19,24 +19,32 @@ import { type PlayerProfile, playerProfileSchema } from './playerProfile.ts';
 // Exportdatei der bisherigen Kaderblick-App (Spezifikation 8.3.1) und ihre Zuordnung zu den neuen
 // Feldwerten (8.3.2). Unbekannte Felder und die, die laut 8.3.2 entfallen, werden überlesen.
 
-const FEET = { rechts: 'right', links: 'left', beide: 'both' } as const satisfies Record<string, StrongFoot>;
-const VENUES = { H: 'home', A: 'away', N: 'neutral' } as const satisfies Record<string, Venue>;
-const COMPETITIONS = {
-  Liga: 'league',
-  Pokal: 'cup',
-  Test: 'friendly',
-  Turnier: 'tournament',
-} as const satisfies Record<string, Competition>;
-const FOCUS_AREAS = {
-  Technik: 'technique',
-  Taktik: 'tactics',
-  Kondition: 'fitness',
-  Torschuss: 'shooting',
-  Spielform: 'smallSidedGames',
-  Athletik: 'athletics',
-  Standards: 'setPieces',
-  Torwart: 'goalkeeping',
-} as const satisfies Record<string, FocusArea>;
+const FEET = new Map<string, StrongFoot>([
+  ['rechts', 'right'],
+  ['links', 'left'],
+  ['beide', 'both'],
+]);
+const VENUES = new Map<string, Venue>([
+  ['H', 'home'],
+  ['A', 'away'],
+  ['N', 'neutral'],
+]);
+const COMPETITIONS = new Map<string, Competition>([
+  ['Liga', 'league'],
+  ['Pokal', 'cup'],
+  ['Test', 'friendly'],
+  ['Turnier', 'tournament'],
+]);
+const FOCUS_AREAS = new Map<string, FocusArea>([
+  ['Technik', 'technique'],
+  ['Taktik', 'tactics'],
+  ['Kondition', 'fitness'],
+  ['Torschuss', 'shooting'],
+  ['Spielform', 'smallSidedGames'],
+  ['Athletik', 'athletics'],
+  ['Standards', 'setPieces'],
+  ['Torwart', 'goalkeeping'],
+]);
 const PARTICIPATIONS = new Map<string, Participation>([
   ['start', 'starting'],
   ['sub', 'substitute'],
@@ -70,12 +78,15 @@ const flagSchema = z
   .nullish()
   .transform((flag) => flag ?? false);
 
-/** Optionaler Wert aus einer festen Liste, umgewandelt in den neuen Wert; leer heißt „nicht angegeben“. */
-function mapped<const Values extends Record<string, string>>(values: Values) {
-  return z
-    .enum(['', ...Object.keys(values)] as ['', ...(keyof Values & string)[]])
-    .nullish()
-    .transform((value): Values[keyof Values] | null => (value ? values[value as keyof Values] : null));
+/** Übersetzt einen Wert der alten App in den neuen. Leer heißt „nicht angegeben“, Unbekanntes ist ein Fehler. */
+function translated<NewValue>(translations: Map<string, NewValue>) {
+  return textSchema.transform((oldValue, ctx) => {
+    if (oldValue === null) return null;
+    const newValue = translations.get(oldValue);
+    if (newValue !== undefined) return newValue;
+    ctx.addIssue({ code: 'custom', message: `Erwartet wird ${[...translations.keys()].join(', ')} oder leer` });
+    return z.NEVER;
+  });
 }
 
 const teamSchema = z.object({
@@ -103,7 +114,7 @@ const playerSchema = z.object({
     .union([z.literal(''), z.iso.date()], 'Erwartet wird ein Datum JJJJ-MM-TT oder leer')
     .nullish()
     .transform((birth) => birth || null),
-  foot: mapped(FEET),
+  foot: translated(FEET),
   active: z.boolean().default(true),
 });
 
@@ -114,8 +125,8 @@ const matchSchema = z.object({
   ...appointmentShape,
   md: countSchema,
   opp: textSchema,
-  venue: mapped(VENUES),
-  comp: mapped(COMPETITIONS),
+  venue: translated(VENUES),
+  comp: translated(COMPETITIONS),
   gf: countSchema,
   ga: countSchema,
 });
@@ -126,9 +137,9 @@ const trainingSchema = z.object({
   dur: z.coerce.number<string | number>(),
   topic: textSchema,
   focus: z
-    .array(z.enum(Object.keys(FOCUS_AREAS) as (keyof typeof FOCUS_AREAS)[]).transform((area) => FOCUS_AREAS[area]))
+    .array(translated(FOCUS_AREAS))
     .nullish()
-    .transform((focus) => focus ?? []),
+    .transform((focus) => (focus ?? []).filter((area) => area !== null)),
 });
 
 /** Spieltage haben in der Exportdatei keinen `type`. */
